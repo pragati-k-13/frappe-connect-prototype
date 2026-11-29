@@ -105,7 +105,97 @@
 .fc-logo-avatar img {
   object-fit: contain;
 }
-/* The project page's logos: a tile lighter than gray-1, so the mark has a
+/* Optical sizing (soft cards, see `lib/opticalLogo.js`): the mark is sized by
+   its measured ink rather than stretched to the box, and centred in it. Until
+   it is measured it keeps the plain fit. */
+.fc-logo-avatar.fc-logo-optical {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.fc-logo-avatar.fc-logo-optical img {
+  width: var(--logo-w, 100%);
+  height: var(--logo-h, 100%);
+  max-width: none;
+  border-radius: 0;
+}
+/* Soft quote card (`PartnerCard`). Hovering the logo underlines the name, so
+   the two read as one link. Narrow (a phone, or the column beside a panel),
+   the price and weeks move under the firm: a container query on the card, so
+   it answers the card's width rather than the window's. */
+.fc-quote-head:has(.fc-quote-logo:hover) .fc-quote-name {
+  text-decoration: underline;
+}
+.fc-quote-card {
+  container-type: inline-size;
+}
+/* The panel's composer: as tall as its text up to 160px, then it scrolls in a
+   ScrollArea. The viewport takes its height from the content until the cap. */
+.fc-composer-scroll [data-reka-scroll-area-viewport] {
+  max-height: 10rem;
+}
+/* The active card's note bar sits on the card's gray-1 fill, so it goes white. */
+.fc-quote-active .fc-quote-note {
+  background-color: var(--surface-base);
+}
+.fc-quote-active .fc-quote-note:hover {
+  background-color: var(--surface-gray-2);
+}
+/* Logo, firm, offer in one row; the logo centred on the firm's two lines. */
+.fc-quote-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: 14px;
+  align-items: start;
+}
+.fc-quote-logo {
+  align-self: center;
+}
+.fc-quote-offer {
+  text-align: right;
+}
+.fc-quote-weeks {
+  margin-top: 4px;
+}
+@container (max-width: 440px) {
+  .fc-quote-offer {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-top: 12px;
+    text-align: left;
+  }
+  .fc-quote-weeks {
+    margin-top: 0;
+  }
+}
+/* A message the thread was opened at (a quote, from the project page's
+   note): a ring that fades out. */
+.fc-flash {
+  box-shadow: 0 0 0 2px var(--outline-gray-3), 0 1px 2px rgb(0 0 0 / 0.05);
+}
+/* Overlapping logos (LogoStack): each cut out of the one under it by a ring in
+   the page's colour, following the tiles' rounded-square corners. The width
+   comes from the component: 1.5px on the small sizes, 2px above. */
+.fc-logo-stack > * {
+  position: relative;
+  box-shadow: 0 0 0 var(--fc-stack-ring-w, 2px) var(--fc-stack-ring, var(--surface-base));
+  background-color: var(--fc-stack-ring, var(--surface-base));
+}
+.fc-logo-stack > span {
+  background-color: var(--surface-gray-2);
+}
+/* In a ghost button, the ring takes the button's hover fill (frappe-ui's
+   ghost Button: hover:bg-surface-gray-3). A trigger held open sets
+   --fc-stack-ring itself, to match its open fill. */
+button:hover .fc-logo-stack {
+  --fc-stack-ring: var(--surface-gray-3);
+}
+button:hover .fc-logo-stack > span {
+  background-color: var(--surface-gray-4);
+}
+/* Partner logos on the quote cards: a tile lighter than gray-1, so the mark has a
    ground without the box reading as a grey square. */
 .fc-logo-tint {
   background-color: color-mix(in srgb, var(--surface-gray-1) 75%, white);

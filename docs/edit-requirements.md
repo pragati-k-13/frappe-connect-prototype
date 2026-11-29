@@ -40,7 +40,7 @@ Requirements are a snapshot: what partners quoted against. Today they can only b
 
 ## Quotes
 
-- After any edit, every existing quote shows "Quoted before the requirements changed" until its partner acts. No rule decides which fields count; the partner judges whether the change affects their price.
+- After an edit to the work (description, apps or modules), every existing quote shows "Quoted before the requirements changed" until its partner acts. Budget, timeline and the other fields change the terms around the same work: partners are told, and their quotes stand. (Changed 2026-11-29: any edit used to flag every quote, leaving the partner to judge. `SCOPE_PARTS` in `data/messages.js` holds the list.)
 - The partner responds on the update message with two subtle buttons: "Send new quote" or "Quote still stands". "Quote still stands" confirms the figure against the new version and clears the flag.
 - A later edit flags confirmed quotes again, the same way.
 - A new quote marks the old card "Replaced". Compare quotes shows each partner's latest quote only.

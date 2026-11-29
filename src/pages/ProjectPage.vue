@@ -1,23 +1,26 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Alert, Avatar, Button, Dialog, Dropdown, ScrollArea, toast } from 'frappe-ui'
+import { useResizeObserver } from '@vueuse/core'
+import { Alert, Avatar, Button, Dialog, Dropdown, MultiSelect, ScrollArea, Select, toast } from 'frappe-ui'
 import ConnectShell from '../components/ConnectShell.vue'
 import BriefDetailsDialog from '../components/BriefDetailsDialog.vue'
 import HirePartnerDialog from '../components/HirePartnerDialog.vue'
 import NewProjectDialog from '../components/NewProjectDialog.vue'
 import PackScopeDialog from '../components/PackScopeDialog.vue'
 import PackTermsDialog from '../components/PackTermsDialog.vue'
-import ProjectAbout from '../components/ProjectAbout.vue'
 import ProjectBids from '../components/ProjectBids.vue'
+import LogoStack from '../components/LogoStack.vue'
+import ProjectThreadPanel from '../components/ProjectThreadPanel.vue'
 import HiredPath from '../components/HiredPath.vue'
 import { logoFor } from '../data/logos'
+import { APP_LOGOS } from '../data/apps'
 import PackSetupTasks from '../components/PackSetupTasks.vue'
 import PackWelcomeDialog from '../components/PackWelcomeDialog.vue'
 import BookSlotDialog from '../components/BookSlotDialog.vue'
 import WriteReviewDialog from '../components/WriteReviewDialog.vue'
 import IconMore from '~icons/lucide/ellipsis'
-import { PARTNERS, implementerFor, isFrappe } from '../data/partners'
+import { APPS, PARTNERS, PROJECT_APPS, implementerFor, isFrappe } from '../data/partners'
 import { DEFAULT_REGION, STARTER_PACKS, checkoutFor, marketFor } from '../data/packs'
 import {
   FRAPPE_CLOUD_PARTNER_URL,
@@ -26,19 +29,17 @@ import {
   isStageDone,
   partnerCodeFor,
   stageOf,
-  windowFor,
 } from '../data/project'
 import { appsInUse, sharedAnswers } from '../data/company'
-import { budgetLabel, timelineLabel } from '../data/custom'
-import { useConnectStore } from '../stores/connect'
+import { TIMELINES, budgetBandsFor, budgetLabel, partnerWhere, timelineLabel } from '../data/custom'
+import { GEO_CHOICES, REGION_OF } from '../data/quiz'
+import { SEND_HOLD_MS, useConnectStore } from '../stores/connect'
 import { useContactPartner } from '../utils/contact'
 
 // SCREEN — one project. Where it stands, and what it wants from you next.
 //
-// ⚠️ THE WORK ON THE LEFT, THE REFERENCE ON THE RIGHT. The column is the
-// title, the step you are at, its tasks and the button that moves on. Who the
-// partner is, what was bought and where to get help are facts you check, not
-// things you do, so they are the rail — `ProjectAbout`.
+// ⚠️ ONE COLUMN. The title, the step you are at, its tasks and the button that
+// moves on. The requirements are one click away in the header's Requirements row.
 const store = useConnectStore()
 const route = useRoute()
 const router = useRouter()
@@ -99,28 +100,6 @@ const downloadInvoice = () =>
 
 const fmtDate = (ms) => new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 
-// The one time-sensitive fact, under the title. A pack counts down its
-// validity; custom work shows the accepted quote's timeline, and nothing
-// before one is accepted.
-//
-// ⚠️ The colour is never the only signal. The words differ between running,
-// urgent and expired, so nothing depends on telling amber from grey.
-const when = computed(() => {
-  if (project.value?.completedAt)
-    return { text: `Completed ${fmtDate(project.value.completedAt)}`, tone: 'text-ink-gray-7' }
-  const w = windowFor(project.value)
-  if (w) {
-    if (w.expired)
-      return { text: `Validity expired on ${fmtDate(w.endsAt)}`, tone: 'text-ink-red-7' }
-    return {
-      text: w.daysLeft === 1 ? '1 day left' : `${w.daysLeft} days left`,
-      tone: w.urgent ? 'text-ink-amber-7' : 'text-ink-gray-7',
-    }
-  }
-  const hired = (project.value?.bids ?? []).find((b) => b.partnerId === project.value?.partnerId)
-  return hired ? { text: `${hired.weeks} weeks`, tone: 'text-ink-gray-7' } : null
-})
-
 const reviewed = computed(() => Boolean(partner.value && store.myReviewOf(partner.value.id)))
 
 // The requirements as they went out — the copy carried in the partners'
@@ -163,23 +142,194 @@ const brief = computed(() => {
   }
 })
 const briefOpen = ref(false)
-const detailsOpen = ref(false)
+
+// ── A partner's conversation, beside the quotes ─────────────────────────────
+// Message and a quote's note open it in the shell's panel, so the list stays
+// where it was. `reply` when it came from the note. `at` remounts the panel on
+// every open, so a second click on the same note starts the reply again.
+const thread = ref(null)
+const openThread = ({ partnerId, reply = false }) => (thread.value = { partnerId, reply, at: Date.now() })
+watch(() => route.params.id, () => (thread.value = null))
 const canReview = computed(() => Boolean(reviewable.value && project.value?.completedAt && !reviewed.value))
 
-// The header's facts: how many apps, the budget, the deadline. Short — the
-// full answers are in Details.
-const SHORT_TIMELINE = { now: 'As soon as possible', quarter: '3 months', half: '6 months', none: 'No deadline' }
-const facts = computed(() => {
-  const p = project.value
-  if (!p) return []
-  const b = brief.value ?? p.brief ?? {}
-  const apps = (p.apps ?? []).length
-  return [
-    apps && { icon: 'lucide-layout-grid', text: `${apps} ${apps === 1 ? 'app' : 'apps'}` },
-    b.budget && budgetLabel(b.budget) && { icon: 'lucide-wallet', text: budgetLabel(b.budget) },
-    b.timeline && { icon: 'lucide-calendar', text: SHORT_TIMELINE[b.timeline] ?? timelineLabel(b.timeline) },
-  ].filter(Boolean)
+// ── The header ──────────────────────────────────────────────────────────────
+// Linear's project header, in frappe-ui: the app's mark above the title, then
+// a Properties row of pills and a Requirements row. ⚠️ ONLY THE PROJECT'S OWN
+// PROPERTIES ARE TINTED (budget, timeline, partner region — see
+// `assets/property-icons`); partner facts stay gray everywhere so the cards
+// keep matching the listing. Each pill edits its own value in place (below).
+// No stage chip: the tabs below already say where things stand.
+const appsOf = computed(() =>
+  (project.value?.apps ?? []).map((v) => ({
+    value: v,
+    label: APPS.find((a) => a.value === v)?.label ?? v,
+    logo: APP_LOGOS[v] ?? null,
+  })),
+)
+// The pill's stack. Its label counts the apps, so no "+N".
+const appLogos = computed(() => appsOf.value.map((a) => ({ image: a.logo, label: a.label })))
+const appLabel = computed(() => (appsOf.value.length === 1 ? appsOf.value[0].label : `${appsOf.value.length} apps`))
+// The answers the requirements were built on: the project's, else the account's.
+const companyOf = computed(() => project.value?.answers ?? store.company)
+const headerProps = computed(() => {
+  const b = { ...(brief.value ?? project.value?.brief ?? {}), ...pending.value }
+  return {
+    budget: b.budget ? budgetLabel(b.budget) : '',
+    timeline: b.timeline ? timelineLabel(b.timeline) : '',
+    region: `Partners ${partnerWhere(companyOf.value, b, { tight: true })}`,
+  }
 })
+// "sent to 13 partners" once the requirements have gone out.
+// ⚠️ WHO AN EDIT REACHES, not who it first went to: partners marked Not
+// interested don't get updates, so the toasts and the apps dialog count the
+// same threads the requirements editor's "Send to N partners" does.
+const sentTo = computed(() => (project.value ? store.requirementsRecipients(project.value.id).length : 0))
+
+// ── Editing a property in place ─────────────────────────────────────────────
+// Each pill edits its own value, the same gesture before and after sending.
+// Once a partner is hired the requirements are locked, so the pills are facts.
+// What a change does depends on what it touches (see `SCOPE_PARTS` in
+// data/messages.js — partners are told about every change, and only a change
+// to the work labels their quotes):
+//   budget, timeline,  saved after SEND_HOLD_MS behind an Undo toast. Changes
+//   partner region     inside the hold go out as one update. The region only
+//                      changes what the requirements say: an edit goes to the
+//                      partners who have them, never to new ones
+//                      (docs/edit-requirements.md).
+//   apps               a dialog first: it labels every quote so far.
+// Before anything is sent there's no one to tell, so changes just save.
+const canEdit = computed(() => Boolean(project.value && !project.value.partnerId && !project.value.service?.startsWith?.('pack')))
+const saveRequirements = (patch) => {
+  if (!project.value.service) return store.updateDraftBrief(project.value.id, patch)
+  return store.updateRequirements(project.value.id, patch)
+}
+const budgetOptions = computed(() => budgetBandsFor(project.value?.answers?.country ?? store.company.country))
+const currentOf = (key) => (brief.value ?? project.value?.brief ?? {})[key]
+const pending = ref({})
+let holdTimer = null
+const HOLD_TOAST = 'requirements-hold'
+const commitPending = () => {
+  clearTimeout(holdTimer)
+  holdTimer = null
+  const patch = { ...pending.value }
+  pending.value = {}
+  if (Object.keys(patch).length && project.value) saveRequirements(patch)
+}
+const undoPending = () => {
+  clearTimeout(holdTimer)
+  holdTimer = null
+  pending.value = {}
+}
+// Which pill a stored key belongs to, for the toast: "the new budget".
+const PART_OF = { budget: 'budget', timeline: 'timeline', regions: 'region', countries: 'region', geoAsked: 'region' }
+const same = (a, b) => JSON.stringify(Array.isArray(a) ? [...a].sort() : a) === JSON.stringify(Array.isArray(b) ? [...b].sort() : b)
+const holdChange = (patch) => {
+  if (Object.entries(patch).every(([k, v]) => same(v, pending.value[k] ?? currentOf(k)))) return
+  if (!sentTo.value) return saveRequirements(patch)
+  const next = { ...pending.value, ...patch }
+  for (const k of Object.keys(next)) if (same(next[k], currentOf(k))) delete next[k]
+  pending.value = next
+  clearTimeout(holdTimer)
+  if (!Object.keys(next).length) return toast.dismiss(HOLD_TOAST)
+  holdTimer = setTimeout(() => {
+    commitPending()
+    toast.dismiss(HOLD_TOAST)
+  }, SEND_HOLD_MS)
+  const parts = [...new Set(Object.keys(next).map((k) => PART_OF[k]))]
+  const what = parts.length > 1 ? 'changes' : parts[0]
+  toast(`${sentTo.value} ${sentTo.value === 1 ? 'partner' : 'partners'} will see the new ${what}`, {
+    id: HOLD_TOAST,
+    duration: SEND_HOLD_MS,
+    action: { label: 'Undo', onClick: undoPending },
+  })
+}
+const setTerm = (key, value) => holdChange({ [key]: value })
+// Leaving the page mid-hold sends what was held, as the timer would have.
+onBeforeUnmount(commitPending)
+watch(() => route.params.id, (id, was) => was && commitPending())
+// Budget and timeline: frappe-ui Select, the single-choice picker (its check
+// sits on the right, as in every frappe-ui picker).
+const termOptions = (key) =>
+  (key === 'budget' ? budgetOptions.value : TIMELINES).map((o) => ({
+    label: o.label,
+    value: o.value,
+  }))
+const termValue = (key) => pending.value[key] ?? currentOf(key)
+
+// Partner region: which countries and regions the partners should be in. A
+// multi-select like the apps, committing on close; none picked means anywhere.
+const GEO_OPTIONS = GEO_CHOICES.map((c) => ({
+  label: c.label,
+  value: c.country ? `country:${c.country}` : `region:${c.region}`,
+}))
+const geoOpen = ref(false)
+const geoDraft = ref([])
+watch(geoOpen, (open) => {
+  const b = { ...(brief.value ?? project.value?.brief ?? {}), ...pending.value }
+  if (open) {
+    const picked = [...(b.regions ?? []).map((r) => `region:${r}`), ...(b.countries ?? []).map((c) => `country:${c}`)]
+    // Nothing picked and never asked means "near the business": show that
+    // region ticked, which is what the requirements already say.
+    const near = REGION_OF[companyOf.value?.country]
+    geoDraft.value = picked.length || b.geoAsked || !near ? picked : [`region:${near}`]
+    return
+  }
+  const pick = (kind) => geoDraft.value.filter((v) => v.startsWith(`${kind}:`)).map((v) => v.slice(kind.length + 1))
+  const regions = pick('region')
+  const countries = pick('country')
+  const near = REGION_OF[companyOf.value?.country]
+  // Unchanged from "near the business": leave it as it was.
+  if (!b.geoAsked && !(b.regions ?? []).length && !(b.countries ?? []).length && !countries.length && regions.length === 1 && regions[0] === near) return
+  holdChange({ regions, countries, geoAsked: true })
+})
+
+// Apps: a multi-select that commits when it closes, so several ticks are one
+// change. A change after sending asks first.
+const APP_OPTIONS = PROJECT_APPS.map((a) => ({ label: a.label, value: a.value }))
+const appsOpen = ref(false)
+const appsDraft = ref([])
+const appsConfirm = ref(null)
+// The dialog's words, kept after it closes so they don't empty mid-fade.
+const appsCopy = ref({ title: '', alert: '', body: '' })
+watch(appsOpen, (open) => {
+  if (open) {
+    appsDraft.value = [...(project.value?.apps ?? [])]
+    return
+  }
+  const before = project.value?.apps ?? []
+  const after = appsDraft.value
+  const same = before.length === after.length && before.every((a) => after.includes(a))
+  if (same) return
+  if (!after.length) return toast('Pick at least one app')
+  if (!sentTo.value) return saveRequirements({ projectApps: [...after] })
+  const label = (v) => APPS.find((a) => a.value === v)?.label ?? v
+  const added = after.filter((a) => !before.includes(a)).map(label)
+  const removed = before.filter((a) => !after.includes(a)).map(label)
+  const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0])
+  const n = sentTo.value
+  const q = quotesSoFar.value
+  // The alert says what the quotes were priced on; the body says what that
+  // means and what partners do. Partners are told, never asked.
+  // One app named; past that, no list: the apps were picked a second ago, and
+  // a list made the alert's one line truncate.
+  const pricedOn =
+    added.length + removed.length > 1 ? 'on your old apps' : added.length ? `without ${added[0]}` : `with ${removed[0]}`
+  const change = [added.length && `You added ${list(added)}.`, removed.length && `You removed ${list(removed)}.`].filter(Boolean).join(' ')
+  appsCopy.value = {
+    title: `Send this change to ${n} ${n === 1 ? 'partner' : 'partners'}?`,
+    alert: q ? `${q} ${q === 1 ? 'quote was' : 'quotes were'} priced ${pricedOn}` : '',
+    body: q
+      ? `${q === 1 ? 'That quote' : 'Those quotes'} may no longer match what you need. Each partner sees what changed, and those who quoted may revise.`
+      : `${change} Each partner sees what changed.`,
+  }
+  appsConfirm.value = { apps: [...after] }
+})
+const quotesSoFar = computed(() => (project.value?.bids ?? []).filter((b) => b.state !== 'not-interested').length)
+const confirmApps = () => {
+  saveRequirements({ projectApps: appsConfirm.value.apps })
+  toast.success(`Sent to ${sentTo.value} ${sentTo.value === 1 ? 'partner' : 'partners'}`)
+  appsConfirm.value = null
+}
 
 // ── A draft ─────────────────────────────────────────────────────────────────
 // Editable and deletable until it starts — see `isDraft`.
@@ -201,10 +351,32 @@ const deleteDraft = () => {
   toast.success(`${name} deleted`)
 }
 
-// The name is edited in place in the sidebar — see `ProjectAbout`.
-const rename = (name) => {
+// The title is the rename: click it and type. An empty name puts the old one
+// back. A textarea, one row that grows, so a long name wraps the way the
+// heading did instead of scrolling out of sight; Enter saves rather than
+// breaking the line.
+const titleDraft = ref('')
+const titleEl = ref(null)
+const fitTitle = () => {
+  const el = titleEl.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${el.scrollHeight}px`
+}
+watch(
+  () => project.value?.name,
+  (name) => {
+    titleDraft.value = name ?? ''
+    nextTick(fitTitle)
+  },
+  { immediate: true },
+)
+// A narrower column wraps the name onto more lines.
+useResizeObserver(titleEl, fitTitle)
+const saveTitle = () => {
+  const name = titleDraft.value.trim()
+  if (!name || name === project.value?.name) return (titleDraft.value = project.value?.name ?? '')
   store.renameProject(project.value.id, name)
-  toast.success('Project renamed')
 }
 
 // ⚠️ EVERY PROJECT ACTION IN ONE MENU, the bar's •••, on every stage. Edit
@@ -219,8 +391,10 @@ const menu = computed(() => [
     group: 'edit',
     hideLabel: true,
     options: [
+      // Sent requirements are edited from the header's pills and View details,
+      // the name from the title itself. A draft keeps its Edit, which reopens
+      // the New project dialog it was made in.
       draft.value && { label: 'Edit', icon: 'lucide-pencil', onClick: () => (editing.value = true) },
-      sent.value && { label: 'Edit', icon: 'lucide-pencil', onClick: () => (briefOpen.value = true) },
     ].filter(Boolean),
   },
   { group: 'new', hideLabel: true, options: [{ label: 'New project', icon: 'lucide-plus', onClick: () => store.openNewProject() }] },
@@ -477,18 +651,115 @@ const complete = () => {
           <div v-else class="fc-page-list fc-page-project mx-auto w-full">
             <!-- ⚠️ THE PAGE'S ANCHOR: the project's name, large, with what was
                  asked for as an icon and a word or two each. Everything else
-                 the rail used to hold is one click away in Details. -->
-            <header class="mb-16 flex flex-wrap items-start gap-4">
-              <div class="min-w-0 flex-1">
-                <h1 class="text-pretty text-4xl font-semibold text-ink-gray-9">{{ project.name }}</h1>
-                <ul v-if="facts.length" class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-base text-ink-gray-6">
-                  <li v-for="f in facts" :key="f.icon" class="inline-flex items-center gap-1.5">
-                    <span :class="f.icon" class="size-4 shrink-0" aria-hidden="true" />
-                    {{ f.text }}
-                  </li>
-                </ul>
+                 The header's Requirements row opens the requirements. -->
+            <header class="mb-14">
+              <!-- The project's mark: the briefcase the sidebar gives every
+                   project, gray in a gray tile. Colour stays for the
+                   properties below, so it means one thing: a fact about the
+                   project. (It was the apps' logos, which the apps pill already
+                   shows.) -->
+              <div class="flex size-10 items-center justify-center rounded-5 bg-surface-gray-1" aria-hidden="true">
+                <span class="lucide-briefcase-business size-5 text-ink-gray-5" />
               </div>
-              <Button class="mt-0.5" label="Details" @click="detailsOpen = true" />
+              <!-- Click to rename, the way Gameplan's page title works: always an
+                   input, no border, saved when you leave it. Enter saves, Esc
+                   puts the old name back. The name is the business's own, so
+                   it stays editable whatever the stage. -->
+              <h1 class="mt-4">
+                <textarea
+                  ref="titleEl"
+                  v-model="titleDraft"
+                  rows="1"
+                  aria-label="Project name"
+                  class="block w-full resize-none overflow-hidden border-0 bg-surface-base p-0 text-4xl font-semibold text-ink-gray-8 focus:outline-none focus:ring-0"
+                  @input="fitTitle"
+                  @keydown.enter.prevent="$event.target.blur()"
+                  @keydown.esc="titleDraft = project.name; $event.target.blur()"
+                  @blur="saveTitle"
+                />
+              </h1>
+
+              <div class="mt-2 space-y-1.5">
+                <div class="flex items-start">
+                  <span class="flex h-7 w-24 shrink-0 items-center text-base text-ink-gray-6">Properties</span>
+                  <div class="flex min-w-0 flex-wrap items-center gap-1">
+                    <!-- The app stack, shared by the picker's trigger and the plain fact. -->
+                    <template v-if="appsOf.length">
+                      <MultiSelect
+                        v-if="canEdit"
+                        v-model="appsDraft"
+                        v-model:open="appsOpen"
+                        :options="APP_OPTIONS"
+                        hide-search
+                      >
+                        <template #item-prefix="{ item }">
+                          <Avatar size="xs" shape="square" :image="APP_LOGOS[item.value] ?? undefined" :label="item.label" />
+                        </template>
+                        <template #footer />
+                        <template #trigger="{ open, setOpen }">
+                          <Button variant="ghost" :label="appLabel" :class="open ? '!bg-surface-gray-3' : ''" :style="open ? { '--fc-stack-ring': 'var(--surface-gray-3)' } : null" @click="setOpen(!open)">
+                            <template #prefix>
+                              <LogoStack :logos="appLogos" :count="false" />
+                            </template>
+                          </Button>
+                        </template>
+                      </MultiSelect>
+                      <span v-else class="inline-flex h-7 items-center gap-1.5 px-2 text-base text-ink-gray-8">
+                        <LogoStack :logos="appLogos" :count="false" />
+                        {{ appLabel }}
+                      </span>
+                    </template>
+                    <template v-for="t in [{ key: 'budget', icon: 'property-icon-wallet text-ink-green-6' }, { key: 'timeline', icon: 'property-icon-calendar text-ink-blue-6' }]" :key="t.key">
+                      <template v-if="headerProps[t.key]">
+                        <Select
+                          v-if="canEdit"
+                          variant="ghost"
+                          side="bottom"
+                          align="start"
+                          :model-value="termValue(t.key)"
+                          :options="termOptions(t.key)"
+                          @update:model-value="setTerm(t.key, $event)"
+                        >
+                          <template #prefix><span :class="t.icon" class="size-4" aria-hidden="true" /></template>
+                          <!-- No chevron, like the other pills. An empty slot falls back to it. -->
+                          <template #suffix><span class="hidden" /></template>
+                        </Select>
+                        <span v-else class="inline-flex h-7 items-center gap-1.5 px-2 text-base text-ink-gray-8">
+                          <span :class="t.icon" class="size-4" aria-hidden="true" />
+                          {{ headerProps[t.key] }}
+                        </span>
+                      </template>
+                    </template>
+                    <!-- Where the partners should be. -->
+                    <MultiSelect
+                      v-if="canEdit"
+                      v-model="geoDraft"
+                      v-model:open="geoOpen"
+                      :options="GEO_OPTIONS"
+                      hide-search
+                    >
+                      <template #footer />
+                      <template #trigger="{ open, setOpen }">
+                        <Button variant="ghost" :label="headerProps.region" :class="open ? '!bg-surface-gray-3' : ''" @click="setOpen(!open)">
+                          <template #prefix><span class="property-icon-globe size-4 text-ink-violet-6" aria-hidden="true" /></template>
+                        </Button>
+                      </template>
+                    </MultiSelect>
+                    <span v-else class="inline-flex h-7 items-center gap-1.5 px-2 text-base text-ink-gray-8">
+                      <span class="property-icon-globe size-4 text-ink-violet-6" aria-hidden="true" />
+                      {{ headerProps.region }}
+                    </span>
+                  </div>
+                </div>
+                <!-- In place of the Details button: what it opens, named. -->
+                <div v-if="brief" class="flex items-start">
+                  <span class="flex h-7 w-24 shrink-0 items-center text-base text-ink-gray-6">Requirements</span>
+                  <Button variant="ghost" @click="briefOpen = true">
+                    <template #prefix><span class="lucide-file-text size-4 text-ink-gray-6" aria-hidden="true" /></template>
+                    <span class="text-ink-gray-7">View details</span>
+                  </Button>
+                </div>
+              </div>
             </header>
             <!-- Was a button in the rail: once the work is done, the review is
                  the one thing left to ask, so it sits under the name. -->
@@ -543,7 +814,14 @@ const complete = () => {
                      decision is made and the partner leads the page. -->
                 <!-- Keyed by project: one instance across the first send, a fresh
                      sort and filter on the next project. -->
-                <ProjectBids v-if="!project.partnerId" :key="project.id" :project="project" @choose="choose" />
+                <ProjectBids
+                  v-if="!project.partnerId"
+                  :key="project.id"
+                  :project="project"
+                  :active-id="thread?.partnerId ?? null"
+                  @choose="choose"
+                  @message="openThread"
+                />
 
                 <template v-else-if="partner">
                   <!-- ⚠️ THE PAGE'S ANCHOR: who is doing it, on a fill, the name
@@ -592,6 +870,17 @@ const complete = () => {
 
     </div>
 
+    <template v-if="thread && project && !project.partnerId" #panel>
+      <ProjectThreadPanel
+        :key="`${thread.partnerId}-${thread.at}`"
+        :project="project"
+        :partner-id="thread.partnerId"
+        :reply="thread.reply"
+        @close="thread = null"
+        @hire="choose"
+      />
+    </template>
+
     <PackTermsDialog
       v-model:open="termsOpen"
       :region="region"
@@ -625,6 +914,27 @@ const complete = () => {
       @close="editing = false"
       @create="saveDraft"
     />
+    <!-- Changing the apps after sending: it changes the work, so it's said
+         before it goes — every quote so far will read as made before it. -->
+    <Dialog
+      :model-value="Boolean(appsConfirm)"
+      :title="appsCopy.title"
+      size="md"
+      @update:model-value="!$event && (appsConfirm = null)"
+    >
+      <template #default>
+        <div class="space-y-4">
+          <Alert v-if="appsCopy.alert" theme="amber" :title="appsCopy.alert" />
+          <p class="text-p-base text-ink-gray-7">{{ appsCopy.body }}</p>
+        </div>
+      </template>
+      <template #actions>
+        <div class="flex justify-end gap-2">
+          <Button label="Cancel" @click="appsConfirm = null" />
+          <Button variant="solid" label="Send" @click="confirmApps" />
+        </div>
+      </template>
+    </Dialog>
     <!-- ⚠️ CONFIRMED, because it cannot be undone. -->
     <Dialog
       v-model="deleting"
@@ -636,30 +946,6 @@ const complete = () => {
         { label: 'Delete', variant: 'solid', theme: 'red', onClick: deleteDraft },
       ]"
     />
-    <!-- The rail's content, Rename included, behind Details. Requirements
-         closes it first, so two dialogs never stack. -->
-    <Dialog v-model="detailsOpen" title="Project" size="md">
-      <template #default>
-        <ProjectAbout
-          v-if="project"
-          class="-mx-5 -mb-5"
-          without-asked
-          :project="project"
-          :packs="packs"
-          :partner="partner"
-          :region="region"
-          :has-brief="Boolean(brief)"
-          :brief="brief"
-          :can-review="canReview"
-          :when="project?.completedAt && project.service === 'pack' ? when : null"
-          @scope="detailsOpen = false; openScope()"
-          @requirements="detailsOpen = false; briefOpen = true"
-          @message="messagePartner(partner)"
-          @review="detailsOpen = false; rating = true"
-          @rename="rename"
-        />
-      </template>
-    </Dialog>
     <BriefDetailsDialog
       v-model:open="briefOpen"
       :brief="brief"

@@ -59,11 +59,9 @@ const sendLabel = computed(() =>
 
 // Options for the pickers. Timeline is optional, so "No preference" is its
 // empty answer rather than a blank field.
-// Short labels: the field already asks when it goes live, and at half width
-// "Live within three months" was cut to "Live within three mont…".
 const timelines = [
   { label: 'No preference', value: '' },
-  ...TIMELINES.map((t) => ({ label: t.label.replace(/^Live within/, 'Within'), value: t.value })),
+  ...TIMELINES.map((t) => ({ label: t.label, value: t.value })),
 ]
 const problems = problemsFor().map((p) => ({ label: p.label, value: p.value }))
 const cities = INDIA_CITIES.map((c) => ({ label: c, value: c }))

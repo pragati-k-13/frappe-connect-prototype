@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Badge, Button, Dropdown, TabList, TabTrigger, Tabs, Tooltip, toast } from 'frappe-ui'
+import { Badge, Button, Dropdown, ScrollArea, TabList, TabTrigger, Tabs, Tooltip, toast } from 'frappe-ui'
 import StageDot from './StageDot.vue'
 import PartnerCard from './PartnerCard.vue'
 import EmptyState from './EmptyState.vue'
@@ -46,9 +46,13 @@ import { INTEREST_STEP } from '../data/features'
 // message.
 const props = defineProps({
   project: { type: Object, required: true },
+  // The partner whose conversation is open in the page's panel.
+  activeId: { type: String, default: null },
 })
 
-const emit = defineEmits(['choose'])
+// `message`: open a partner's conversation in the page's panel, `{ partnerId,
+// reply }` — `reply` when it came from the quote's note, to answer it.
+const emit = defineEmits(['choose', 'message'])
 
 const store = useConnectStore()
 
@@ -433,11 +437,14 @@ const flip = async (change, lead) => {
 const layout = computed(() => store.quoteLayout)
 
 // Each card's actions as data — see `PartnerCard`.
+// Opens the conversation beside the list, not on Messages, so the quotes stay
+// where they were. `onReply` is the note's: the same panel, at the quote.
 const messageAction = (row) => ({
   kind: 'secondary',
   label: 'Message',
   icon: 'lucide-message-square',
-  route: { name: 'messages', query: { thread: row.partnerId } },
+  onClick: () => emit('message', { partnerId: row.partnerId }),
+  onReply: () => emit('message', { partnerId: row.partnerId, reply: true }),
 })
 const quoteActions = (row) =>
   [
@@ -462,6 +469,45 @@ const suggestedActions = (row) =>
         { kind: 'primary', label: 'Send', onClick: () => send(row) },
         { kind: 'dismiss', label: 'Hide', icon: 'lucide-eye-off', onClick: () => hide(row) },
       ]
+
+// ── Closed ──────────────────────────────────────────────────────────────────
+// ⚠️ THE SAME CARD AS WAITING (changed 2026-11-29; it was a compact list, which
+// read as a different page from the two tabs beside it). The reason sits
+// where Waiting says "Awaiting quote", with the price under it for a quote
+// you passed on. Restore goes bottom-left, where Not interested was, so the
+// undo is in the spot of the action it undoes. A decline was the partner's
+// decision, so it has no Restore.
+const closedRows = computed(() => {
+  if (view.value !== 'closed') return []
+  const quotes = visible.value.map((r) => ({
+    partnerId: r.partnerId,
+    partner: r.partner,
+    kind: isHidden(r.partnerId) ? 'hidden' : 'passed',
+    price: r.price,
+    back: 'Quotes',
+  }))
+  const others = visibleOthers.value.map((r) => ({
+    partnerId: r.partnerId,
+    partner: r.partner,
+    kind: isHidden(r.partnerId) ? 'hidden' : r.status,
+    back: 'Waiting',
+  }))
+  const suggested = visibleRecommended.value.map((r) => ({ partnerId: r.partnerId, partner: r.partner, kind: 'hidden', back: 'Suggested' }))
+  return [...quotes, ...others.filter((r) => r.kind !== 'declined'), ...suggested, ...others.filter((r) => r.kind === 'declined')]
+})
+const CLOSED_REASON = { passed: 'You passed', hidden: 'Hidden', declined: 'Declined to quote' }
+const CLOSED_DOT = { passed: STATUS.passed.dot, hidden: STATUS.passed.dot, declined: STATUS.declined.dot }
+const closedActions = (r) =>
+  [
+    r.kind !== 'declined' && { kind: 'dismiss', label: 'Restore', icon: 'lucide-rotate-ccw', onClick: () => restore(r) },
+    messageAction(r),
+  ].filter(Boolean)
+// One toast for every Restore on these cards: where the firm went back to.
+const restore = (r) => {
+  if (r.kind === 'hidden') store.setHidden(props.project.id, r.partnerId, false)
+  else store.restorePassed(props.project.id, r.partnerId)
+  toast.success(`${r.partner.name} is back in ${r.back}`)
+}
 
 // Only Quotes and Waiting can be empty: the other tabs go when they empty.
 const EMPTY = {
@@ -501,23 +547,30 @@ const EMPTY = {
       <div class="sticky top-0 z-10 -mt-3 bg-surface-base pt-3">
         <Tabs v-model="view">
           <div class="flex items-center gap-2">
-            <TabList variant="ghost" size="md" class="my-1">
-              <TabTrigger v-for="t in tabs" :key="t.key" :value="t.key" :label="t.label">
-                <!-- The dot each status's cards use, in CRM's 16px box. -->
-                <template #prefix>
-                  <StageDot v-if="TAB_DOT[t.key]" :color="TAB_DOT[t.key]" />
-                  <span v-else class="grid size-4 shrink-0 place-items-center" aria-hidden="true">
-                    <span class="size-2 rounded-full border border-outline-gray-4" />
-                  </span>
-                </template>
-                <!-- White on the active pill, which is the badge's own gray. -->
-                <template #suffix="{ active }">
-                  <Badge size="sm" theme="gray" class="tabular-nums" :class="active ? '!bg-surface-base' : ''" :label="String(t.count)" />
-                </template>
-              </TabTrigger>
-            </TabList>
+            <!-- On a phone the tabs are wider than the column: they scroll
+                 sideways instead of running off the edge. -->
+            <ScrollArea orientation="horizontal" class="min-w-0">
+              <TabList variant="ghost" size="md" class="my-1">
+                <TabTrigger v-for="t in tabs" :key="t.key" :value="t.key" :label="t.label">
+                  <!-- The dot each status's cards use, bare: in CRM's 16px box it
+                       floated 4px clear of everything, so the tab read as having
+                       a gap where an icon should be. -->
+                  <template #prefix>
+                    <span
+                      class="size-2 shrink-0 rounded-full"
+                      :class="TAB_DOT[t.key] ?? 'border border-outline-gray-4'"
+                      aria-hidden="true"
+                    />
+                  </template>
+                  <!-- White on the active pill, which is the badge's own gray. -->
+                  <template #suffix="{ active }">
+                    <Badge size="sm" theme="gray" class="tabular-nums" :class="active ? '!bg-surface-base' : ''" :label="String(t.count)" />
+                  </template>
+                </TabTrigger>
+              </TabList>
+            </ScrollArea>
             <span class="flex-1" />
-            <Dropdown v-if="view === 'quoted' && visible.length > 1" :options="sortOptions" align="end">
+            <Dropdown v-if="view === 'quoted' && visible.length > 1" :options="sortOptions" align="end" class="shrink-0">
               <Button variant="ghost" :label="sortLabel" icon-left="lucide-arrow-up-down" icon-right="lucide-chevron-down" />
             </Dropdown>
           </div>
@@ -541,6 +594,28 @@ const EMPTY = {
              `PartnerCard`. Rows are divided, never ruled above the first;
              cards sit 16px apart. Quotes first, then the firms you're waiting
              on, suggestions, and declines last. -->
+        <div v-else-if="view === 'closed'" class="space-y-4">
+          <PartnerCard
+            v-for="r in closedRows"
+            :key="r.partnerId"
+            :data-partner="r.partnerId"
+            :partner="r.partner"
+            :layout="layout"
+            :active="activeId === r.partnerId"
+            :actions="closedActions(r)"
+          >
+            <template #aside>
+              <span class="flex flex-col items-end gap-0.5">
+                <span class="inline-flex items-center gap-2 text-base text-ink-gray-7">
+                  <StageDot :color="CLOSED_DOT[r.kind]" />
+                  {{ CLOSED_REASON[r.kind] }}
+                </span>
+                <span v-if="r.price" class="text-sm tabular-nums text-ink-gray-6">{{ r.price }}</span>
+              </span>
+            </template>
+          </PartnerCard>
+        </div>
+
         <div v-else class="space-y-4">
           <PartnerCard
             v-for="row in visible"
@@ -548,6 +623,7 @@ const EMPTY = {
             :data-partner="row.partnerId"
             :partner="row.partner"
             :layout="layout"
+            :active="activeId === row.partnerId"
             :weeks="row.weeks"
             :note="row.note"
             :actions="quoteActions(row)"
@@ -579,6 +655,7 @@ const EMPTY = {
               :data-partner="row.partnerId"
               :partner="row.partner"
               :layout="layout"
+              :active="activeId === row.partnerId"
               :actions="otherActions(row)"
             >
               <template v-if="isHidden(row.partnerId)" #badges>
@@ -599,6 +676,7 @@ const EMPTY = {
               :data-partner="row.partnerId"
               :partner="row.partner"
               :layout="layout"
+              :active="activeId === row.partnerId"
               :actions="suggestedActions(row)"
             >
               <template v-if="row.note && !sharedNote" #meta>

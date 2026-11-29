@@ -18,7 +18,7 @@ import {
   changedParts,
   awaitingRequote,
 } from '../data/messages'
-import { demoProjects, nextStage, projectName, stagesFor } from '../data/project'
+import { demoProjects, nextStage, projectName, projectNameFor, stagesFor } from '../data/project'
 import { modulesFor } from '../data/modules'
 import { sharedAnswers } from '../data/company'
 import { INDUSTRIES } from '../data/quiz'
@@ -908,6 +908,9 @@ export const useConnectStore = defineStore('connect', {
           scope:
             this.brief.scope ||
             'Barcode scanning on goods receipt, wired into our WMS. Today it is a numbered folder per delivery and a spreadsheet nobody trusts, so stock on hand is a guess by Friday. We supply rail and defence subcontractors and are audited against IRIS and ISO 9001 every year, so it needs e-invoicing, opening balances from Tally, and a part-by-part audit trail we can show an auditor.',
+          // As `snapshotBrief` has it: without these, the first update read
+          // as an apps change and labelled every quote.
+          projectApps: [...(project.apps ?? [])],
           modules: project.modules ?? {},
           budget: this.brief.budget || 'inr-2',
           cities: [...(this.brief.cities ?? [])],
@@ -1407,7 +1410,9 @@ export const useConnectStore = defineStore('connect', {
       if (thread) thread.archived = archived
     },
 
-    sendMessage(threadId, body) {
+    // `replyTo`: the id of the message this one answers (a quote, from the
+    // project page's note). The thread names it above the reply.
+    sendMessage(threadId, body, replyTo = null) {
       const text = body.trim()
       if (!text) return
       const thread = this.threads.find((t) => t.id === threadId)
@@ -1418,6 +1423,7 @@ export const useConnectStore = defineStore('connect', {
         at: Date.now(),
         kind: 'text',
         body: text,
+        ...(replyTo ? { replyTo } : {}),
       })
     },
 
@@ -1642,6 +1648,24 @@ export const useConnectStore = defineStore('connect', {
       if (note.trim()) this.sendMessage(thread.id, note.trim())
     },
 
+    // ⚠️ RESTORE UNDOES NOT INTERESTED, AND SAYS SO. The partner was told the
+    // business isn't taking it forward, so taking it back is a line in their
+    // thread too — "You're taking this forward again" — not a silent flip.
+    // A quote goes back to Quotes; a firm that hadn't quoted, back to Waiting.
+    restorePassed(projectId, partnerId) {
+      const project = this.projects.find((p) => p.id === projectId)
+      if (!project) return
+      const bid = project.bids?.find((b) => b.partnerId === partnerId)
+      if (bid) bid.state = 'pending'
+      else this.setPassed(projectId, partnerId, false)
+      if (project.notInterested?.[partnerId]) {
+        const { [partnerId]: _, ...rest } = project.notInterested
+        project.notInterested = rest
+      }
+      const thread = this.threads.find((t) => t.partnerId === partnerId)
+      thread?.messages.push({ id: `rs-${Date.now()}`, from: 'you', at: Date.now(), kind: 'restored' })
+    },
+
     cancelSend(projectId, partnerId) {
       const key = `${projectId}:${partnerId}`
       clearTimeout(sendTimers.get(key))
@@ -1851,7 +1875,7 @@ export const useConnectStore = defineStore('connect', {
         ...this.projects,
         {
           id,
-          name: `ERPNext implementation for ${this.company.name || this.viewer.company}`,
+          name: projectNameFor(['erpnext'], this.projects.map((p) => p.name)),
           apps: ['erpnext'],
           modules: {},
           service: 'custom',

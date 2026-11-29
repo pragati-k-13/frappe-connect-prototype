@@ -230,6 +230,7 @@ const preview = (thread) => {
               : asText(m.body)
   if (m.kind === 'company') return `${companyName.value} · shared`
   if (m.kind === 'not-interested') return 'You: not taking this forward'
+  if (m.kind === 'restored') return 'You: taking this forward again'
   if (m.kind === 'confirmed') return 'Confirmed their quote'
   if (m.kind === 'hire-declined') return 'You declined the hire request'
   return m.from === 'you' ? `You: ${body}` : body
@@ -525,8 +526,9 @@ const send = () => {
   // `isEmpty` comes from the editor rather than from the string: an empty
   // ProseMirror document is `<p></p>`, which is not an empty string.
   if (composer.value?.isEmpty || !open.value) return
-  store.sendMessage(open.value.id, draft.value)
+  store.sendMessage(open.value.id, draft.value, replyTo.value?.id ?? null)
   draft.value = ''
+  replyTo.value = null
   // ⚠️ Replying revives a thread: it was last spoken in two months ago, and now
   // it was spoken in today, so it belongs in Active. Without this the list drops
   // it out of the tab you are looking at the moment you send.
@@ -535,6 +537,45 @@ const send = () => {
 }
 
 watch(open, toBottom)
+
+// ── Replying to a quote ─────────────────────────────────────────────────────
+// The project page's note opens the thread with `?reply=quote`: the thread
+// scrolls to that partner's latest quote, marks it for a moment, and starts a
+// reply to it. Message on the same card opens the thread as it is.
+const replyTo = ref(null)
+const flashed = ref(null)
+const feedViewport = () => feed.value?.$el?.querySelector('[data-reka-scroll-area-viewport]') ?? null
+const scrollToMessage = (id) => {
+  const vp = feedViewport()
+  const el = vp?.querySelector(`[data-message="${id}"]`)
+  if (!vp || !el) return
+  vp.scrollTop += el.getBoundingClientRect().top - vp.getBoundingClientRect().top - vp.clientHeight / 3
+  flashed.value = id
+  setTimeout(() => flashed.value === id && (flashed.value = null), 1600)
+}
+const quotedOf = (id) => open.value?.messages.find((m) => m.id === id) ?? null
+watch(
+  () => [route.query.reply, open.value?.id],
+  ([reply]) => {
+    if (reply !== 'quote' || !open.value) return
+    const quote = [...open.value.messages].reverse().find((m) => m.kind === 'bid')
+    const { reply: _, ...rest } = route.query
+    router.replace({ query: rest })
+    if (!quote) return
+    replyTo.value = quote
+    // Focus first, before the first paint: focusing grows the composer by its
+    // toolbar row, and doing it after paint made the chip and the composer
+    // jump. Then scroll, once the composer's height has settled (and after
+    // `toBottom`, which runs on the same change).
+    nextTick(() => {
+      composer.value?.editor?.commands?.focus?.()
+      requestAnimationFrame(() => requestAnimationFrame(() => scrollToMessage(quote.id)))
+    })
+  },
+  { immediate: true },
+)
+// Another thread drops a reply that was started in this one.
+watch(() => open.value?.id, (id, was) => was && id !== was && (replyTo.value = null))
 
 // A partner's conversations are Leads now, with pages of their own.
 watch(
@@ -813,6 +854,9 @@ watch(
             <p v-else-if="m.kind === 'not-interested'" class="mt-6 text-pretty text-center text-p-sm text-ink-gray-5">
               You're not taking this forward<template v-if="reasonsLine(m.reasons)"> · {{ reasonsLine(m.reasons) }}</template> · {{ time(m.at) }}
             </p>
+            <p v-else-if="m.kind === 'restored'" class="mt-6 text-center text-p-sm text-ink-gray-5">
+              You're taking this forward again · {{ time(m.at) }}
+            </p>
             <p v-else-if="m.kind === 'hire-declined'" class="mt-6 text-center text-p-sm text-ink-gray-5">
               You declined <span class="text-ink-gray-7">{{ open.partner.name }}</span>’s hire request · {{ time(m.at) }}
             </p>
@@ -828,7 +872,7 @@ watch(
                 · shared {{ time(m.at) }}
               </p>
             </template>
-            <div v-else class="group/msg mt-5 flex items-start gap-3">
+            <div v-else class="group/msg mt-5 flex items-start gap-3" :data-message="m.id">
               <Avatar
                 v-if="m.from === 'you'"
                 :label="store.viewer.name"
@@ -903,6 +947,16 @@ watch(
                    no server and no second author, so there is nothing here that
                    one person can inject into another's screen. A real build
                    sanitises on the way in. -->
+                <!-- A reply to a quote names it, and takes you back to it. -->
+                <button
+                  v-if="m.kind === 'text' && quotedOf(m.replyTo)"
+                  type="button"
+                  class="mt-1 inline-flex items-center gap-1.5 text-p-sm text-ink-gray-5 hover:text-ink-gray-7"
+                  @click="scrollToMessage(m.replyTo)"
+                >
+                  <span class="lucide-reply size-4 shrink-0" aria-hidden="true" />
+                  Replying to the quote · {{ quotedOf(m.replyTo).bid.price }}
+                </button>
                 <div
                   v-if="m.kind === 'text'"
                   class="fc-message mt-1 max-w-xl text-p-base text-ink-gray-8"
@@ -1048,7 +1102,8 @@ watch(
                      act as approving there. -->
                 <div
                   v-else-if="m.kind === 'bid'"
-                  class="mt-1.5 w-fit max-w-xl rounded-5 p-3.5 shadow-sm"
+                  class="mt-1.5 w-fit max-w-xl rounded-5 p-3.5 shadow-sm transition-shadow duration-500"
+                  :class="flashed === m.id ? 'fc-flash' : ''"
                 >
                   <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
                     <p class="text-p-lg font-semibold tabular-nums text-ink-gray-9">
@@ -1153,6 +1208,17 @@ watch(
         </div>
 
         <div class="shrink-0 px-5 pb-4 pt-1">
+          <!-- The quote this reply answers, until it is sent or dropped. -->
+          <div
+            v-if="replyTo"
+            class="mx-auto mb-2 flex max-w-[640px] items-center gap-1.5 text-p-sm text-ink-gray-6"
+          >
+            <span class="lucide-reply size-4 shrink-0" aria-hidden="true" />
+            <button type="button" class="truncate hover:text-ink-gray-8" @click="scrollToMessage(replyTo.id)">
+              Replying to the quote · {{ replyTo.bid.price }}
+            </button>
+            <Button variant="ghost" size="sm" icon="lucide-x" aria-label="Cancel reply" @click="replyTo = null" />
+          </div>
           <Editor
             ref="composer"
             v-model="draft"
@@ -1189,10 +1255,13 @@ watch(
                      pointer; and held open whenever there is something to send,
                      because Safari does not focus a button on click — with a
                      draft in hand, a blur-driven collapse would pull Send out
-                     from under the pointer between mousedown and mouseup. -->
+                     from under the pointer between mousedown and mouseup.
+                     Also held open while a reply to a quote is started, so
+                     arriving from the project page doesn't open it a frame
+                     late and push the reply chip up. -->
                 <div
                   class="mt-2 items-center gap-2"
-                  :class="isEmpty ? 'hidden group-focus-within:flex' : 'flex'"
+                  :class="isEmpty && !replyTo ? 'hidden group-focus-within:flex' : 'flex'"
                 >
                   <EditorFixedMenu :items="commentToolbar" button-size="sm" />
                   <Button

@@ -21,7 +21,7 @@
 import { STARTER_PACKS } from './packs'
 // Only `demoProjects` needs this: Frappe implements the seeded pack, as it
 // does every pack. (The seed used to resolve a partner's id by name here.)
-import { FRAPPE_TEAM } from './partners'
+import { FRAPPE_TEAM, PROJECT_APPS } from './partners'
 
 // ── Services ────────────────────────────────────────────────────────────────
 // ⚠️ TWO, not three. Guided onboarding — three hours of partner-led teaching
@@ -468,6 +468,35 @@ const finishWindow = (label, startedAt, endsAt) => ({
 // Payroll implementation for Northwind", which is not a title — it is the
 // basket read out. One pack names itself; more than one is an ERPNext
 // implementation, and the project page lists what is in it directly below.
+// ── Naming a custom project ─────────────────────────────────────────────────
+// What it is for, never who it is for: every project in the account is the
+// same company's, so its name in the name repeated nothing but itself (the way
+// Upwork job posts and Fiverr briefs name the work, not the client).
+//
+//   one app      "CRM setup"
+//   two, three   "ERPNext and CRM setup", "ERPNext, CRM and Helpdesk setup"
+//   four or more "ERPNext and 3 more apps"
+//   none         "New project"
+//
+// A name already taken gets a number: "CRM setup 2". The real product would
+// summarise the person's own description ("Warehouse barcode workflow") and
+// fall back to this; the prototype has no model to summarise with. Rename, in
+// the project's •••, changes it either way.
+export const projectNameFor = (apps = [], taken = []) => {
+  const labels = apps.map((v) => PROJECT_APPS.find((a) => a.value === v)?.label ?? v)
+  const base = !labels.length
+    ? 'New project'
+    : labels.length === 1
+      ? `${labels[0]} setup`
+      : labels.length <= 3
+        ? `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)} setup`
+        : `${labels[0]} and ${labels.length - 1} more apps`
+  if (!taken.includes(base)) return base
+  let n = 2
+  while (taken.includes(`${base} ${n}`)) n++
+  return `${base} ${n}`
+}
+
 export const projectName = (packs, company) => {
   const list = [packs].flat().filter(Boolean)
   const what = list.length === 1 ? list[0].name : 'ERPNext'
@@ -525,9 +554,9 @@ export const demoProjects = (packBy = FRAPPE_TEAM.id) => {
       // absent rather than always-present, and the one the bid table is drawn
       // against.
       id: 'pr-demo-custom',
-      name: 'Warehouse barcode workflow',
+      name: 'ERPNext setup',
       apps: ['erpnext'],
-      modules: { erpnext: ['inventory', 'manufacturing'] },
+      modules: {},
       service: 'custom',
       packs: [],
       partnerId: null,

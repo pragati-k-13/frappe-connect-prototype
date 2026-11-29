@@ -458,14 +458,22 @@ export const changeLine = (m) => {
     .join(' · ')
 }
 
+// ⚠️ ONLY A CHANGE TO THE WORK LABELS A QUOTE. Every update informs the
+// partners (Connect never asks them to requote), but a quote is only "quoted
+// before your requirements changed" when the scope moved: the description,
+// the apps or the modules. Budget, timeline and the rest change the terms
+// around the same work, so a quote made before them still stands.
+export const SCOPE_PARTS = new Set(['description', 'apps', 'modules'])
+export const isScopeUpdate = (m) => isUpdate(m) && (m.changed ?? []).some((c) => SCOPE_PARTS.has(c))
+
 // A quote's standing, read off the thread around it: replaced by a later
-// quote from the same side, or quoted before an update its partner hasn't yet
-// answered (with a new quote or "Quote still stands").
+// quote from the same side, or quoted before a scope update its partner hasn't
+// yet answered (with a new quote or "Quote still stands").
 export const quoteStanding = (messages, index) => {
   const after = messages.slice(index + 1)
   const bidFrom = messages[index].from
   if (after.some((m) => m.kind === 'bid' && m.from === bidFrom)) return 'replaced'
-  const lastUpdate = after.findLastIndex(isUpdate)
+  const lastUpdate = after.findLastIndex(isScopeUpdate)
   if (lastUpdate < 0) return null
   const answered = after.slice(lastUpdate + 1).some((m) => m.kind === 'confirmed')
   return answered ? null : 'stale'
@@ -474,7 +482,7 @@ export const quoteStanding = (messages, index) => {
 // Whether the newest update in a thread still waits on the partner: there is a
 // quote from before it, and no quote or confirmation after it.
 export const awaitingRequote = (messages) => {
-  const lastUpdate = messages.findLastIndex(isUpdate)
+  const lastUpdate = messages.findLastIndex(isScopeUpdate)
   if (lastUpdate < 0) return false
   const before = messages.slice(0, lastUpdate).some((m) => m.kind === 'bid')
   const after = messages.slice(lastUpdate + 1).some((m) => m.kind === 'bid' || m.kind === 'confirmed')
