@@ -13,13 +13,14 @@
 //
 // ⚠️ IT GOES AS A STATUS LINE, not a message in the business's voice — see
 // `sendNotInterested`. A note, if typed, follows it as an ordinary message.
-// No preview: the line is fixed, and the title and button already say the
-// firm will be told.
+// No preview: the line is fixed.
 //
 // ⚠️ A STATEMENT, NOT A QUESTION. "Tell X you're not interested?" read as
 // "are you sure?" and put the rejection on the business. The title names the
-// firm, where a long name can wrap; the button is "Send" (it was "Let them
-// know", which read oddly), so it never has to fit the name.
+// firm, where a long name can wrap, so the button never has to fit the name.
+// The button is "Not interested": the decision, in the same words as the card
+// button that opens it and the badge in Closed. That the firm is told comes
+// second; "Note to them" carries it. (It was "Send", and "Let them know".)
 //
 // ⚠️ NOTHING MOVES ON A PICK. The icon swaps, plus to check, in the same slot
 // (a check added only on selection widened the chip), and a picked chip keeps
@@ -98,7 +99,7 @@ const send = () => {
 
       <div class="mt-6 flex justify-end gap-2">
         <Button variant="subtle" label="Cancel" @click="open = false" />
-        <Button variant="solid" label="Send" @click="send" />
+        <Button variant="solid" label="Not interested" @click="send" />
       </div>
     </template>
   </Dialog>
