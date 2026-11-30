@@ -18,8 +18,8 @@
 //
 // ⚠️ A STATEMENT, NOT A QUESTION. "Tell X you're not interested?" read as
 // "are you sure?" and put the rejection on the business. The title names the
-// firm, where a long name can wrap; the button says what happens in two
-// words, so it never has to fit the name.
+// firm, where a long name can wrap; the button is "Send" (it was "Let them
+// know", which read oddly), so it never has to fit the name.
 //
 // ⚠️ NOTHING MOVES ON A PICK. The icon swaps, plus to check, in the same slot
 // (a check added only on selection widened the chip), and a picked chip keeps
@@ -98,7 +98,7 @@ const send = () => {
 
       <div class="mt-6 flex justify-end gap-2">
         <Button variant="subtle" label="Cancel" @click="open = false" />
-        <Button variant="solid" label="Let them know" @click="send" />
+        <Button variant="solid" label="Send" @click="send" />
       </div>
     </template>
   </Dialog>

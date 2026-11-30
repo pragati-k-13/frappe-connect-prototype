@@ -143,12 +143,13 @@ const HIRE_HOVER = 'hover:!bg-surface-gray-10 hover:!text-ink-base active:!bg-su
   </article>
 
   <!-- ── Soft: one outline, a rule above the actions ──────────────────────── -->
-  <!-- Active while its conversation is open beside the list: a gray-1 fill
-       and a darker hairline, and the note bar turns white so it still reads. -->
+  <!-- Active while its conversation is open beside the list: it stays white
+       and lifts, frappe-ui's active style (shadow-sm, as on the sidebar's
+       current item), with a darker hairline. -->
   <article
     v-else-if="layout === 'soft'"
-    class="rounded-6 border transition-colors"
-    :class="active ? 'fc-quote-active border-outline-gray-3 bg-surface-gray-1' : 'border-outline-gray-2 bg-surface-base'"
+    class="rounded-5 border bg-surface-base transition-[box-shadow,border-color]"
+    :class="active ? 'border-outline-gray-3 shadow-sm' : 'border-outline-gray-2'"
   >
     <!-- The card's two parts: who and what they quoted, then the actions
          behind an edge-to-edge rule. -->

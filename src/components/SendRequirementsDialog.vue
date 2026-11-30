@@ -68,7 +68,8 @@ const send = () => {
         />
         <div class="flex justify-end gap-2 pt-2">
           <Button variant="subtle" label="Cancel" @click="open = false" />
-          <Button variant="solid" label="Send" type="submit" />
+          <!-- Continue, not Send: the draft opens next, beside the card. -->
+          <Button variant="solid" label="Continue" type="submit" />
         </div>
       </form>
     </template>

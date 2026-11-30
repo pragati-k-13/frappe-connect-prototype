@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Avatar, Badge, Button, Dropdown, ScrollArea, TabButtons, toast } from 'frappe-ui'
+import { Avatar, Badge, Button, Dialog, Dropdown, ScrollArea, TabButtons, toast } from 'frappe-ui'
 // ⚠️ `frappe-ui/editor`, not the `TextEditor` parked in `frappe-ui/experimental`.
 // That one is the v0 family, kept only as an interim import path while apps
 // migrate off it ("Moved out of root (#974)"); this is the replacement, and it
@@ -17,7 +17,7 @@ import IconCalendar from '~icons/lucide/calendar'
 import IconEmoji from '~icons/lucide/smile-plus'
 import IconMore from '~icons/lucide/ellipsis'
 import IconExternal from '~icons/lucide/external-link'
-import IconSend from '~icons/lucide/send-horizontal'
+import IconSend from '~icons/lucide/send'
 import IconChevronDown from '~icons/lucide/chevron-down'
 import IconCheck from '~icons/lucide/circle-check'
 import IconBan from '~icons/lucide/ban'
@@ -228,6 +228,7 @@ const preview = (thread) => {
                 // about is the part that tells them apart.
                 m.brief.project
               : asText(m.body)
+  if (m.deleted) return 'You deleted a message'
   if (m.kind === 'company') return `${companyName.value} · shared`
   if (m.kind === 'not-interested') return 'You: not taking this forward'
   if (m.kind === 'restored') return 'You: taking this forward again'
@@ -479,6 +480,16 @@ const react = () =>
     id: 'react',
     description: 'Nothing stores a reaction, and no one is on the other end to see it.',
   })
+
+// Delete: your own text messages, confirmed because it can't be undone.
+const deleting = ref(null)
+const messageMenu = (m) => [
+  { label: 'Delete message', icon: 'lucide-trash-2', theme: 'red', onClick: () => (deleting.value = m) },
+]
+const confirmDelete = () => {
+  if (open.value && deleting.value) store.deleteMessage(open.value.id, deleting.value.id)
+  deleting.value = null
+}
 
 const messageActions = () =>
   toast.info('Message actions are not built yet', {
@@ -872,6 +883,10 @@ watch(
                 · shared {{ time(m.at) }}
               </p>
             </template>
+            <!-- A deleted message leaves a line where it was. See `deleteMessage`. -->
+            <p v-else-if="m.deleted" class="mt-6 text-center text-p-sm text-ink-gray-5">
+              You deleted a message · {{ time(m.at) }}
+            </p>
             <div v-else class="group/msg mt-5 flex items-start gap-3" :data-message="m.id">
               <Avatar
                 v-if="m.from === 'you'"
@@ -1140,12 +1155,18 @@ watch(
                    on the message as a whole, and a message is one line or ten.
                    `mt-0.5` puts them on the meta line, level with the avatar. -->
               <div
-                class="mt-0.5 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/msg:opacity-100"
+                class="mt-0.5 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/msg:opacity-100 has-[[data-state=open]]:opacity-100"
               >
                 <Button variant="ghost" size="sm" aria-label="Add reaction" @click="react">
                   <template #icon><IconEmoji class="size-4" /></template>
                 </Button>
-                <Button variant="ghost" size="sm" aria-label="More actions" @click="messageActions">
+                <!-- Your own messages can be deleted; the rest have no actions decided. -->
+                <Dropdown v-if="m.from === 'you' && m.kind === 'text'" :options="messageMenu(m)" align="end">
+                  <Button variant="ghost" size="sm" aria-label="More actions">
+                    <template #icon><IconMore class="size-4" /></template>
+                  </Button>
+                </Dropdown>
+                <Button v-else variant="ghost" size="sm" aria-label="More actions" @click="messageActions">
                   <template #icon><IconMore class="size-4" /></template>
                 </Button>
               </div>
@@ -1301,12 +1322,25 @@ watch(
       :with-requirements="Boolean(open?.broadcast)"
       @close="details = false"
     />
+    <!-- ⚠️ CONFIRMED, because it can't be undone. -->
+    <Dialog
+      :model-value="Boolean(deleting)"
+      title="Delete this message?"
+      :message="`It's removed for you and ${open?.partner.name ?? 'the partner'}. This can't be undone.`"
+      size="sm"
+      :actions="[
+        { label: 'Cancel', onClick: ({ close }) => close() },
+        { label: 'Delete', variant: 'solid', theme: 'red', onClick: confirmDelete },
+      ]"
+      @update:model-value="!$event && (deleting = null)"
+    />
     <BriefDetailsDialog
       :open="Boolean(briefDetails)"
       :brief="briefDetails"
       :omit="briefOmit"
       :previous="briefPrevious"
       :company-name="briefCompany"
+      show-project
       :editable="canEdit"
       :lock-note="lockNote"
       own

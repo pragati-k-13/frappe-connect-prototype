@@ -1,8 +1,7 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useResizeObserver } from '@vueuse/core'
-import { Alert, Avatar, Button, Dialog, Dropdown, MultiSelect, ScrollArea, Select, toast } from 'frappe-ui'
+import { Alert, Avatar, Button, Dialog, Dropdown, MultiSelect, ScrollArea, Select, Tooltip, toast } from 'frappe-ui'
 import ConnectShell from '../components/ConnectShell.vue'
 import BriefDetailsDialog from '../components/BriefDetailsDialog.vue'
 import HirePartnerDialog from '../components/HirePartnerDialog.vue'
@@ -11,6 +10,7 @@ import PackScopeDialog from '../components/PackScopeDialog.vue'
 import PackTermsDialog from '../components/PackTermsDialog.vue'
 import ProjectBids from '../components/ProjectBids.vue'
 import LogoStack from '../components/LogoStack.vue'
+import PartnerRegionSelect from '../components/PartnerRegionSelect.vue'
 import ProjectThreadPanel from '../components/ProjectThreadPanel.vue'
 import HiredPath from '../components/HiredPath.vue'
 import { logoFor } from '../data/logos'
@@ -32,7 +32,7 @@ import {
 } from '../data/project'
 import { appsInUse, sharedAnswers } from '../data/company'
 import { TIMELINES, budgetBandsFor, budgetLabel, partnerWhere, timelineLabel } from '../data/custom'
-import { GEO_CHOICES, REGION_OF } from '../data/quiz'
+import { REGION_OF, countriesOfGeo, geoOfCountries } from '../data/quiz'
 import { SEND_HOLD_MS, useConnectStore } from '../stores/connect'
 import { useContactPartner } from '../utils/contact'
 
@@ -142,6 +142,8 @@ const brief = computed(() => {
   }
 })
 const briefOpen = ref(false)
+// A sent requirements message opened from the panel: `{ brief, previous }`.
+const sentBrief = ref(null)
 
 // ── A partner's conversation, beside the quotes ─────────────────────────────
 // Message and a quote's note open it in the shell's panel, so the list stays
@@ -256,31 +258,23 @@ const termOptions = (key) =>
   }))
 const termValue = (key) => pending.value[key] ?? currentOf(key)
 
-// Partner region: which countries and regions the partners should be in. A
-// multi-select like the apps, committing on close; none picked means anywhere.
-const GEO_OPTIONS = GEO_CHOICES.map((c) => ({
-  label: c.label,
-  value: c.country ? `country:${c.country}` : `region:${c.region}`,
-}))
+// Partner region: the partner directory's own picker (`PartnerRegionSelect`),
+// so where a partner is gets picked the same way everywhere. It commits on
+// close; none ticked means anywhere.
 const geoOpen = ref(false)
 const geoDraft = ref([])
 watch(geoOpen, (open) => {
   const b = { ...(brief.value ?? project.value?.brief ?? {}), ...pending.value }
+  const near = REGION_OF[companyOf.value?.country]
   if (open) {
-    const picked = [...(b.regions ?? []).map((r) => `region:${r}`), ...(b.countries ?? []).map((c) => `country:${c}`)]
-    // Nothing picked and never asked means "near the business": show that
-    // region ticked, which is what the requirements already say.
-    const near = REGION_OF[companyOf.value?.country]
-    geoDraft.value = picked.length || b.geoAsked || !near ? picked : [`region:${near}`]
+    geoDraft.value = countriesOfGeo(b, b.geoAsked ? null : near)
     return
   }
-  const pick = (kind) => geoDraft.value.filter((v) => v.startsWith(`${kind}:`)).map((v) => v.slice(kind.length + 1))
-  const regions = pick('region')
-  const countries = pick('country')
-  const near = REGION_OF[companyOf.value?.country]
+  const next = geoOfCountries(geoDraft.value)
   // Unchanged from "near the business": leave it as it was.
-  if (!b.geoAsked && !(b.regions ?? []).length && !(b.countries ?? []).length && !countries.length && regions.length === 1 && regions[0] === near) return
-  holdChange({ regions, countries, geoAsked: true })
+  const wasNear = !b.geoAsked && !(b.regions ?? []).length && !(b.countries ?? []).length
+  if (wasNear && !next.countries.length && next.regions.length === 1 && next.regions[0] === near) return
+  holdChange({ ...next, geoAsked: true })
 })
 
 // Apps: a multi-select that commits when it closes, so several ticks are one
@@ -352,27 +346,10 @@ const deleteDraft = () => {
 }
 
 // The title is the rename: click it and type. An empty name puts the old one
-// back. A textarea, one row that grows, so a long name wraps the way the
-// heading did instead of scrolling out of sight; Enter saves rather than
-// breaking the line.
+// back. A textarea, so a long name wraps the way the heading did; Enter saves
+// rather than breaking the line.
 const titleDraft = ref('')
-const titleEl = ref(null)
-const fitTitle = () => {
-  const el = titleEl.value
-  if (!el) return
-  el.style.height = 'auto'
-  el.style.height = `${el.scrollHeight}px`
-}
-watch(
-  () => project.value?.name,
-  (name) => {
-    titleDraft.value = name ?? ''
-    nextTick(fitTitle)
-  },
-  { immediate: true },
-)
-// A narrower column wraps the name onto more lines.
-useResizeObserver(titleEl, fitTitle)
+watch(() => project.value?.name, (name) => (titleDraft.value = name ?? ''), { immediate: true })
 const saveTitle = () => {
   const name = titleDraft.value.trim()
   if (!name || name === project.value?.name) return (titleDraft.value = project.value?.name ?? '')
@@ -417,7 +394,8 @@ const sent = computed(
     store.threads.some((t) => t.messages.some((m) => m.kind === 'brief' && m.brief?.projectId === project.value.id)),
 )
 const hiredName = computed(() => (project.value?.partnerId ? PARTNERS.find((p) => p.id === project.value.partnerId)?.name : ''))
-const onRequirementsSaved = ({ sent: n }) => toast.success(`Sent to ${n} ${n === 1 ? 'partner' : 'partners'}`)
+// Saved before any firm has them: the dialog shows the new values, no toast.
+const onRequirementsSaved = ({ sent: n }) => n && toast.success(`Sent to ${n} ${n === 1 ? 'partner' : 'partners'}`)
 
 // ── Acting on a task ────────────────────────────────────────────────────────
 const rating = ref(false)
@@ -658,31 +636,42 @@ const complete = () => {
                    properties below, so it means one thing: a fact about the
                    project. (It was the apps' logos, which the apps pill already
                    shows.) -->
-              <div class="flex size-10 items-center justify-center rounded-5 bg-surface-gray-1" aria-hidden="true">
+              <div class="flex size-9 items-center justify-center rounded-4 bg-surface-gray-2" aria-hidden="true">
                 <span class="lucide-briefcase-business size-5 text-ink-gray-5" />
               </div>
               <!-- Click to rename, the way Gameplan's page title works: always an
-                   input, no border, saved when you leave it. Enter saves, Esc
+                   input, no border, saved when you leave it. A gray fill on
+                   hover and while typing says it's editable (with none, a
+                   click looked like it did nothing). Enter saves, Esc
                    puts the old name back. The name is the business's own, so
                    it stays editable whatever the stage. -->
-              <h1 class="mt-4">
-                <textarea
-                  ref="titleEl"
-                  v-model="titleDraft"
-                  rows="1"
-                  aria-label="Project name"
-                  class="block w-full resize-none overflow-hidden border-0 bg-surface-base p-0 text-4xl font-semibold text-ink-gray-8 focus:outline-none focus:ring-0"
-                  @input="fitTitle"
-                  @keydown.enter.prevent="$event.target.blur()"
-                  @keydown.esc="titleDraft = project.name; $event.target.blur()"
-                  @blur="saveTitle"
-                />
+              <!-- Sized by an invisible copy of the name in the same grid cell,
+                   so the field (and its hover fill) is only as wide as the
+                   name, and a long name wraps with the fill. -->
+              <h1 class="-mx-2 mt-4">
+                <span class="inline-grid max-w-full align-top">
+                  <span
+                    aria-hidden="true"
+                    class="invisible col-start-1 row-start-1 whitespace-pre-wrap break-words px-2 text-4xl font-semibold"
+                  >{{ titleDraft }}&#8203;</span>
+                  <textarea
+                    v-model="titleDraft"
+                    rows="1"
+                    cols="1"
+                    maxlength="80"
+                    aria-label="Project name"
+                    class="col-start-1 row-start-1 block h-full w-full resize-none overflow-hidden rounded-4 border-0 bg-surface-base px-2 py-0 text-4xl font-semibold text-ink-gray-8 transition-colors hover:bg-surface-gray-2 focus:bg-surface-gray-2 focus:outline-none focus:ring-0"
+                    @keydown.enter.prevent="$event.target.blur()"
+                    @keydown.esc="titleDraft = project.name; $event.target.blur()"
+                    @blur="saveTitle"
+                  />
+                </span>
               </h1>
 
-              <div class="mt-2 space-y-1.5">
-                <div class="flex items-start">
-                  <span class="flex h-7 w-24 shrink-0 items-center text-base text-ink-gray-6">Properties</span>
-                  <div class="flex min-w-0 flex-wrap items-center gap-1">
+              <!-- One row, no labels: each pill says what it is by its value and
+                   tinted icon. The ••• at the end is the rest of the
+                   requirements, the way Linear ends its properties row. -->
+              <div class="-ml-2 mt-2 flex flex-wrap items-center gap-1">
                     <!-- The app stack, shared by the picker's trigger and the plain fact. -->
                     <template v-if="appsOf.length">
                       <MultiSelect
@@ -731,34 +720,20 @@ const complete = () => {
                       </template>
                     </template>
                     <!-- Where the partners should be. -->
-                    <MultiSelect
-                      v-if="canEdit"
-                      v-model="geoDraft"
-                      v-model:open="geoOpen"
-                      :options="GEO_OPTIONS"
-                      hide-search
-                    >
-                      <template #footer />
+                    <PartnerRegionSelect v-if="canEdit" v-model="geoDraft" v-model:open="geoOpen">
                       <template #trigger="{ open, setOpen }">
                         <Button variant="ghost" :label="headerProps.region" :class="open ? '!bg-surface-gray-3' : ''" @click="setOpen(!open)">
                           <template #prefix><span class="property-icon-globe size-4 text-ink-violet-6" aria-hidden="true" /></template>
                         </Button>
                       </template>
-                    </MultiSelect>
+                    </PartnerRegionSelect>
                     <span v-else class="inline-flex h-7 items-center gap-1.5 px-2 text-base text-ink-gray-8">
                       <span class="property-icon-globe size-4 text-ink-violet-6" aria-hidden="true" />
                       {{ headerProps.region }}
                     </span>
-                  </div>
-                </div>
-                <!-- In place of the Details button: what it opens, named. -->
-                <div v-if="brief" class="flex items-start">
-                  <span class="flex h-7 w-24 shrink-0 items-center text-base text-ink-gray-6">Requirements</span>
-                  <Button variant="ghost" @click="briefOpen = true">
-                    <template #prefix><span class="lucide-file-text size-4 text-ink-gray-6" aria-hidden="true" /></template>
-                    <span class="text-ink-gray-7">View details</span>
-                  </Button>
-                </div>
+                <Tooltip v-if="brief" text="All requirements">
+                  <Button variant="ghost" icon="lucide-ellipsis" aria-label="All requirements" @click="briefOpen = true" />
+                </Tooltip>
               </div>
             </header>
             <!-- Was a button in the rail: once the work is done, the review is
@@ -878,6 +853,8 @@ const complete = () => {
         :reply="thread.reply"
         @close="thread = null"
         @hire="choose"
+        @requirements="briefOpen = true"
+        @read-brief="sentBrief = $event"
       />
     </template>
 
@@ -925,7 +902,7 @@ const complete = () => {
       <template #default>
         <div class="space-y-4">
           <Alert v-if="appsCopy.alert" theme="amber" :title="appsCopy.alert" />
-          <p class="text-p-base text-ink-gray-7">{{ appsCopy.body }}</p>
+          <p class="text-pretty text-p-base text-ink-gray-7">{{ appsCopy.body }}</p>
         </div>
       </template>
       <template #actions>
@@ -949,11 +926,29 @@ const complete = () => {
     <BriefDetailsDialog
       v-model:open="briefOpen"
       :brief="brief"
-      :editable="sent"
+      :editable="Boolean(project && !project.partnerId)"
       :lock-note="project?.service === 'custom' && hiredName ? `Hired. Changes go through ${hiredName} now` : ''"
       own
       :project-id="project?.id ?? null"
       @saved="onRequirementsSaved"
+    />
+    <!-- What one sent message carried, from the conversation panel. The
+         description is the message itself, so it's left out. Edit edits the
+         project's requirements, as from the same message on Messages, and
+         closes so the update shows in the thread. -->
+    <BriefDetailsDialog
+      :open="Boolean(sentBrief)"
+      :brief="sentBrief?.brief ?? null"
+      :previous="sentBrief?.previous ?? null"
+      :omit="['description']"
+      :show-project="sentBrief?.brief?.projectId !== project?.id"
+      :editable="sent && sentBrief?.brief?.projectId === project?.id"
+      :lock-note="project?.service === 'custom' && hiredName ? `Hired. Changes go through ${hiredName} now` : ''"
+      own
+      :project-id="sentBrief?.brief?.projectId ?? project?.id ?? null"
+      close-on-save
+      @saved="onRequirementsSaved"
+      @update:open="!$event && (sentBrief = null)"
     />
     <HirePartnerDialog
       v-model:open="hiring"

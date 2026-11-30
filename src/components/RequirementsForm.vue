@@ -2,7 +2,9 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { FormControl, MultiSelect, Textarea } from 'frappe-ui'
 import AppsSelect from './AppsSelect.vue'
-import { TIERS, TIMELINES, asksCity, briefErrors, budgetBandsFor } from '../data/custom'
+import PartnerRegionSelect from './PartnerRegionSelect.vue'
+import { TIERS, TIMELINES, asksCity, briefErrors, budgetBandsFor, partnerWhere } from '../data/custom'
+import { REGION_OF, countriesOfGeo, geoOfCountries } from '../data/quiz'
 import { OPERATIONS, problemsFor } from '../data/company'
 import { INDIA_CITIES, PARTNERS } from '../data/partners'
 import { useConnectStore } from '../stores/connect'
@@ -49,13 +51,16 @@ const check = () => ({
 })
 const errors = computed(() => (tried.value ? check() : {}))
 
-const count = store.requirementsRecipients(props.projectId).length
 const requester = computed(() =>
   project.value?.hireRequest ? PARTNERS.find((p) => p.id === project.value.hireRequest) : null,
 )
-const sendLabel = computed(() =>
-  requester.value ? 'Decline request and send' : `Send to ${count} ${count === 1 ? 'partner' : 'partners'}`,
-)
+// No count in the button: numbers stay out of buttons. "Save" while no firm
+// has the requirements, since nothing goes out; "Send update" once firms do,
+// since that's what they receive.
+const sendLabel = computed(() => {
+  if (requester.value) return 'Decline request and send'
+  return store.requirementsRecipients(props.projectId).length ? 'Send update' : 'Save'
+})
 
 // Options for the pickers. Timeline is optional, so "No preference" is its
 // empty answer rather than a blank field.
@@ -67,6 +72,21 @@ const problems = problemsFor().map((p) => ({ label: p.label, value: p.value }))
 const cities = INDIA_CITIES.map((c) => ({ label: c, value: c }))
 const tiers = TIERS.map((t) => ({ label: t.label, value: t.value }))
 const showCity = computed(() => asksCity(answers.value.country))
+
+// Where the partners should be, as ticked countries (the directory's picker).
+// Nothing picked yet shows the business's own region ticked, which is what
+// the requirements already say; ticking anything makes it an answer.
+const near = computed(() => REGION_OF[answers.value.country])
+const geo = computed({
+  get: () => countriesOfGeo(form, form.geoAsked ? null : near.value),
+  set: (picked) => Object.assign(form, geoOfCountries(picked), { geoAsked: true }),
+})
+// "Asia Pacific", "3 regions", "Anywhere": the shared formatter, without its
+// leading "in" under a "Partner region" label.
+const geoSummary = computed(() => {
+  const where = partnerWhere(answers.value, form, { tight: true }).replace(/^in /, '')
+  return where[0].toUpperCase() + where.slice(1)
+})
 
 // What a picker's trigger reads: the picks by name, or its "any" answer — a
 // real choice, so it's drawn as text, not as a placeholder.
@@ -143,7 +163,16 @@ defineExpose({ submit, dirty, sendLabel, requester })
       </template>
     </MultiSelect>
 
-    <!-- "Partner" in both labels: on their own, City and Tier read as yours. -->
+    <!-- Where the partners should be: the directory's picker, every country
+         under its region, the same one the header's region pill opens. -->
+    <PartnerRegionSelect v-model="geo" label="Partner region">
+      <template #summary>
+        <span class="text-ink-gray-8">{{ geoSummary }}</span>
+      </template>
+    </PartnerRegionSelect>
+
+    <!-- "Partner" in all three labels: on their own, Region, City and Tier
+         read as yours. -->
     <div class="grid grid-cols-1 gap-4" :class="showCity ? 'sm:grid-cols-2' : ''">
       <MultiSelect v-if="showCity" v-model="form.cities" label="Partner city" :options="cities" hide-search>
         <template #footer />

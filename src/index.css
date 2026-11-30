@@ -134,13 +134,6 @@
 .fc-composer-scroll [data-reka-scroll-area-viewport] {
   max-height: 10rem;
 }
-/* The active card's note bar sits on the card's gray-1 fill, so it goes white. */
-.fc-quote-active .fc-quote-note {
-  background-color: var(--surface-base);
-}
-.fc-quote-active .fc-quote-note:hover {
-  background-color: var(--surface-gray-2);
-}
 /* Logo, firm, offer in one row; the logo centred on the firm's two lines. */
 .fc-quote-head {
   display: grid;
@@ -646,6 +639,17 @@ button:hover .fc-logo-stack > span {
   --fc-panel-w: 100%;
   width: var(--fc-panel-w);
   overflow: hidden;
+}
+/* ⚠️ A PHONE GETS THE WHOLE SCREEN. Below `md` the panel used to take only the
+ * content column, so beside an open sidebar it was a 135px sliver with its
+ * composer clipped. It covers the rail too (z-20) and closes with its own ×. */
+@media (max-width: 767px) {
+  .fc-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    border-left: 0;
+  }
 }
 .fc-panel-inner {
   width: var(--fc-panel-w);

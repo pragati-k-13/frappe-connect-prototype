@@ -39,6 +39,9 @@ export const PROJECT_ROWS = 3
 // firms in that window; the timers live outside the state.
 export const SEND_HOLD_MS = 5000
 const sendTimers = new Map()
+// The conversation panel's sends wait in `outbox` for the same window, with
+// Undo on the message itself rather than in a toast. See `queueMessage`.
+const outboxTimers = new Map()
 
 // A skipped question stores `null`, which every filter below reads as "no
 // constraint". That keeps skip and never-asked identical downstream, so the
@@ -467,6 +470,9 @@ export const useConnectStore = defineStore('connect', {
     //
     // ⚠️ In memory, like everything else here. Reloading loses what you typed.
     threads: [],
+    // Sends still inside their Undo window: { id, partnerId, projectId, kind:
+    // 'brief' | 'text', body, replyTo, at }. Nothing has reached the partner.
+    outbox: [],
     // ⚠️ A REACTIVE MIRROR of `pendingAction` above, which is a module-level
     // `let` and so invisible to any computed. Nothing reads the action itself
     // from a template — only whether one is armed — and that question decides
@@ -1412,7 +1418,9 @@ export const useConnectStore = defineStore('connect', {
 
     // `replyTo`: the id of the message this one answers (a quote, from the
     // project page's note). The thread names it above the reply.
-    sendMessage(threadId, body, replyTo = null) {
+    // `projectId`: which project a message is about, when nothing before it
+    // says so (a question to a firm before the requirements go).
+    sendMessage(threadId, body, replyTo = null, projectId = null) {
       const text = body.trim()
       if (!text) return
       const thread = this.threads.find((t) => t.id === threadId)
@@ -1424,7 +1432,62 @@ export const useConnectStore = defineStore('connect', {
         kind: 'text',
         body: text,
         ...(replyTo ? { replyTo } : {}),
+        ...(projectId ? { projectId } : {}),
       })
+    },
+
+    // ⚠️ HELD, NOT SENT. A message from the conversation panel waits
+    // `SEND_HOLD_MS` in `outbox`, drawn in the thread as "Sending…" with Undo,
+    // then goes out through `sendBrief` / `sendMessage`. The timer lives in the
+    // store, so closing the panel doesn't stop the send. A brief carries the
+    // note typed with it: one send, one Undo.
+    queueMessage({ partnerId, projectId = null, kind = 'text', body = '', replyTo = null }) {
+      const id = `out-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      this.outbox = [...this.outbox, { id, partnerId, projectId, kind, body, replyTo, at: Date.now() }]
+      outboxTimers.set(
+        id,
+        setTimeout(() => {
+          outboxTimers.delete(id)
+          const entry = this.outbox.find((e) => e.id === id)
+          if (!entry) return
+          this.outbox = this.outbox.filter((e) => e.id !== id)
+          if (entry.kind === 'brief') {
+            const threadId = this.sendBrief({ partnerId, projectId })
+            if (threadId) this.sendMessage(threadId, entry.body)
+          } else {
+            // A question to a firm that has no thread yet starts one, with
+            // nothing in it but the question.
+            let thread = this.threads.find((t) => t.partnerId === partnerId)
+            const partner = PARTNERS.find((x) => x.id === partnerId)
+            if (!thread && partner) {
+              this.threads = [...this.threads, contactThread(partner)]
+              thread = this.threads.find((t) => t.partnerId === partnerId)
+            }
+            if (thread) this.sendMessage(thread.id, entry.body, entry.replyTo, projectId)
+          }
+        }, SEND_HOLD_MS),
+      )
+      return id
+    },
+    // Undo: nothing went out. Returns the entry so the composer can take its
+    // text back.
+    unsend(id) {
+      clearTimeout(outboxTimers.get(id))
+      outboxTimers.delete(id)
+      const entry = this.outbox.find((e) => e.id === id) ?? null
+      this.outbox = this.outbox.filter((e) => e.id !== id)
+      return entry
+    },
+
+    // ⚠️ A DELETED MESSAGE LEAVES A LINE. Both sides see "You deleted a
+    // message" where it was, so a reply to it still makes sense. Only your own
+    // text messages: requirements are withdrawn with Not interested, since a
+    // partner may already have quoted on them.
+    deleteMessage(threadId, messageId) {
+      const m = this.threads.find((t) => t.id === threadId)?.messages.find((x) => x.id === messageId)
+      if (!m || m.from !== 'you' || m.kind !== 'text') return
+      m.deleted = true
+      m.body = ''
     },
 
     // Returns the state it moved TO, so the caller can name which way it went
@@ -1446,6 +1509,9 @@ export const useConnectStore = defineStore('connect', {
       // saved list.
       this.threads = []
       this.projects = []
+      outboxTimers.forEach(clearTimeout)
+      outboxTimers.clear()
+      this.outbox = []
       // An inquiry left open would be a dialog addressed to a partner on behalf
       // of an account that has just stopped existing.
       this.closeInquiry()
@@ -1725,7 +1791,7 @@ export const useConnectStore = defineStore('connect', {
       project.requirementsUpdatedAt = startedAt
       // The one feedback question, shown once under the business's own event
       // line in whichever thread it lands in.
-      project.editReasonAsk = { at: startedAt, answered: false }
+      if (recipients.length) project.editReasonAsk = { at: startedAt, answered: false }
       return { sent: recipients.length, messageId: mine }
     },
 

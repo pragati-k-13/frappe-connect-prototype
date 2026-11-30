@@ -17,7 +17,7 @@
 import { PARTNERS, citiesOf } from './partners'
 import { takingWork } from './takingWork'
 import { marketFor } from './packs'
-import { GEO_CHOICES, GROUP_OF_SEGMENT, INDUSTRIES, REGION_OF, REGIONS } from './quiz'
+import { GROUP_OF_SEGMENT, INDUSTRIES, REGION_OF, REGIONS } from './quiz'
 
 // ── Budget ──────────────────────────────────────────────────────────────────
 // ⚠️ EVERY FIGURE HERE IS INVENTED. Frappe publishes no guidance on what a
@@ -140,6 +140,12 @@ const anywhere = (brief) => Boolean(brief?.geoAsked) && !geoPicked(brief)
 const inGeo = (p, brief) =>
   brief.regions.includes(p.region) || p.countries.some((c) => brief.countries.includes(c))
 
+// The picked regions and countries as names, regions first: "Asia Pacific",
+// "United Arab Emirates". Any country, not only the contact flow's India chip,
+// since the project header picks from every country the directory lists.
+const geoLabelsOf = (geo) =>
+  geo ? [...REGIONS.filter((r) => geo.regions.includes(r.value)).map((r) => r.label), ...geo.countries] : []
+
 // ── The criteria, as sentences ──────────────────────────────────────────────
 // ⚠️ ONE BUILDER, TWO READERS, AND THEY ARE ON OPPOSITE SIDES. The
 // recommendation card shows these to the business before it sends, and the
@@ -155,11 +161,7 @@ export const criteriaLines = (company, brief) => {
   const group = INDUSTRIES.find((i) => i.value === GROUP_OF_SEGMENT[company?.segments?.[0]])
   const cities = brief?.cities ?? []
   const geo = geoPicked(brief)
-  const geoLabels = geo
-    ? GEO_CHOICES.filter((c) =>
-        c.country ? geo.countries.includes(c.country) : geo.regions.includes(c.region),
-      ).map((c) => c.label)
-    : []
+  const geoLabels = geoLabelsOf(geo)
   const tiers = brief?.tiers ?? []
   const tierLabels = TIERS.filter((t) => tiers.includes(t.value)).map((t) => t.label)
   return [
@@ -195,11 +197,7 @@ export const criteriaSentence = (company, brief) => {
   const cities = brief?.cities ?? []
   const tiers = TIERS.filter((t) => (brief?.tiers ?? []).includes(t.value)).map((t) => t.label)
   const geo = geoPicked(brief)
-  const geoLabels = geo
-    ? GEO_CHOICES.filter((c) =>
-        c.country ? geo.countries.includes(c.country) : geo.regions.includes(c.region),
-      ).map((c) => c.label)
-    : []
+  const geoLabels = geoLabelsOf(geo)
   const where = cities.length
     ? `based in ${listOf(cities)}`
     : geoLabels.length
@@ -222,16 +220,18 @@ export const partnerWhere = (company, brief, { tight = false } = {}) => {
   const region = REGIONS.find((r) => r.value === REGION_OF[company?.country])
   const cities = brief?.cities ?? []
   const geo = geoPicked(brief)
-  const geoLabels = geo
-    ? GEO_CHOICES.filter((c) => (c.country ? geo.countries.includes(c.country) : geo.regions.includes(c.region))).map(
-        (c) => c.label,
-      )
-    : []
+  const geoLabels = geoLabelsOf(geo)
   const some = (items, noun) => (tight && items.length > 1 ? `in ${items.length} ${noun}` : `in ${orOf(items)}`)
+  // Tight and mixed, the directory's way: the first region, then "+N" for the
+  // rest ("in Asia Pacific +3"), so the region's name isn't lost to a count.
+  const nRegions = geo ? geo.regions.length : 0
+  const mixed = tight && nRegions && geoLabels.length > nRegions
   return cities.length
     ? some(cities, 'cities')
-    : geoLabels.length
-      ? some(geoLabels, 'regions')
+    : mixed
+      ? `in ${geoLabels[0]} +${geoLabels.length - 1}`
+      : geoLabels.length
+        ? some(geoLabels, nRegions ? 'regions' : 'countries')
       : anywhere(brief)
         ? 'anywhere'
         : `${tight ? 'in' : 'anywhere in'} ${region?.label ?? 'your region'}`

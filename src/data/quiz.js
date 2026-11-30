@@ -310,3 +310,19 @@ export const COUNTRIES = REGIONS.flatMap((r) => r.countries)
 export const REGION_OF = Object.fromEntries(
   REGIONS.flatMap((r) => r.countries.map((c) => [c, r.value])),
 )
+
+// Where the partners should be, as the ticked countries of a grouped picker
+// (`COUNTRY_OPTIONS`), and back. A region reads as all its countries ticked; on
+// the way back, a region whose every country is ticked collapses to the region
+// and the rest stay countries — the partner directory's rule (`setGeo` in
+// pages/ResultsPage.vue). `near` is the region shown ticked when nothing has
+// been picked yet ("near the business").
+export const countriesOfGeo = ({ regions = [], countries = [] } = {}, near = null) => {
+  const rs = regions.length || countries.length ? regions : [near].filter(Boolean)
+  return [...new Set([...REGIONS.filter((r) => rs.includes(r.value)).flatMap((r) => r.countries), ...countries])]
+}
+export const geoOfCountries = (picked) => {
+  const whole = REGIONS.filter((r) => r.countries.every((c) => picked.includes(c)))
+  const covered = new Set(whole.flatMap((r) => r.countries))
+  return { regions: whole.map((r) => r.value), countries: picked.filter((c) => !covered.has(c)) }
+}

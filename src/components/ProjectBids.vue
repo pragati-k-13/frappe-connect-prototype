@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Badge, Button, Dropdown, ScrollArea, TabList, TabTrigger, Tabs, Tooltip, toast } from 'frappe-ui'
 import StageDot from './StageDot.vue'
@@ -10,7 +10,7 @@ import NotInterestedDialog from './NotInterestedDialog.vue'
 import { PARTNERS } from '../data/partners'
 import { quoteStanding } from '../data/messages'
 import { MISS_LABEL, briefErrors, fitRank, recommendedPartners } from '../data/custom'
-import { SEND_HOLD_MS, useConnectStore } from '../stores/connect'
+import { useConnectStore } from '../stores/connect'
 import { INTEREST_STEP } from '../data/features'
 
 // The replies to a broadcast, and the whole of choosing a partner.
@@ -212,11 +212,11 @@ const hide = (row) => {
     action: { label: 'Undo', onClick: () => store.setHidden(props.project.id, row.partnerId, false) },
   })
 }
-// ⚠️ A MISS EVERY ROW SHARES IS SAID ONCE, above the table, not on six rows.
-// Repeated, it stopped telling the rows apart.
-// Decided once, when the page opens with nothing sent: computed live, the line
-// left on the first Send and pulled the table up under the pointer. The firms
-// sent to after that came from the same list, so the sentence stays true.
+// ⚠️ A MISS EVERY ROW SHARES IS NOT SAID AT ALL: on six rows it stopped
+// telling them apart, and the line above the table that replaced it was cut
+// (2026-11-30). A note shows only where it sets one firm apart. Decided once,
+// when the page opens with nothing sent, so notes don't appear on the cards
+// still left as firms are contacted.
 const sharedNote = (() => {
   if (written.value.length || rows.value.length) return ''
   const notes = new Set(recommended.value.map((r) => r.note))
@@ -224,41 +224,21 @@ const sharedNote = (() => {
   return notes.size === 1 && only ? only : ''
 })()
 
-// ⚠️ NO CONFIRMATION. The requirements are in the rail and each Send names one
-// firm, so a dialog would repeat the page. The send is held for a few seconds
-// and the toast's Undo takes it back — see `queueSend`. The dialog opens only
-// when the budget or description is missing.
+// The dialog that asks for a missing budget or description before the draft.
 const asking = ref(null)
 // Kept after `asking` clears, so the title doesn't empty while the dialog fades.
 const askingName = ref('')
-const send = (row) => {
+// Opens the draft in the conversation panel, where the requirements go out.
+// A missing budget or description is asked for first, then the draft opens.
+const compose = (row) => {
   if (Object.keys(briefErrors(brief.value)).length) {
     asking.value = row
     askingName.value = row.partner.name
     return
   }
-  queue(row)
-}
-const queue = (row) => {
-  const id = `send-${row.partnerId}`
-  // Sonner pauses its timer on hover; the hold doesn't. Closing the toast when
-  // the send goes out keeps Undo from outliving what it could undo.
-  flip(() => store.queueSend(props.project.id, row.partnerId, () => toast.dismiss(id)), row.partnerId)
-  // ⚠️ WHAT WENT IS SAID HERE, not in a line above the table: at the moment
-  // it happens, while Undo can still take it back.
-  toast(`Sent to ${row.partner.name} with your company details`, {
-    id,
-    duration: SEND_HOLD_MS,
-    action: { label: 'Undo', onClick: () => store.cancelSend(props.project.id, row.partnerId) },
-  })
+  emit('message', { partnerId: row.partnerId })
 }
 
-// The shared miss as a sentence: what it means for these firms.
-const SHARED_NOTE = {
-  'Above your budget': 'None of these usually take projects at your budget.',
-  'Other industries': 'None of these have worked in your industry.',
-  'Outside your region': 'None of these are in your region.',
-}
 
 // Which of these rows each view shows: a firm marked Not interested before it
 // quoted sits in that view with the quotes marked the same way.
@@ -305,6 +285,30 @@ const VIEWS = {
 }
 const RECOMMENDED_IN = { notSent: true }
 const view = ref('quoted')
+
+// ⚠️ AN EMPTY STATE FILLS THE SCREEN, short of the bottom edge: it grows by
+// whatever room the page leaves below it, so the page's own bottom padding
+// stays as the gap. Measured from the scroll area, on open, on a tab or
+// window change; a page taller than the screen leaves it at its own height.
+const emptyEl = ref(null)
+const emptyH = ref(null)
+const fitEmpty = async () => {
+  emptyH.value = null
+  await nextTick()
+  const el = emptyEl.value?.$el
+  const vp = el?.closest('[data-slot="scroll-area-viewport"]')
+  if (!el || !vp) return
+  // The viewport's own scrollHeight never drops below its height, so the
+  // room left is read off the content inside it.
+  const content = Math.max(...[...vp.children].map((c) => c.offsetHeight))
+  const slack = vp.clientHeight - content
+  if (slack > 0) emptyH.value = `${el.offsetHeight + slack}px`
+}
+onMounted(() => {
+  fitEmpty()
+  window.addEventListener('resize', fitEmpty)
+})
+onBeforeUnmount(() => window.removeEventListener('resize', fitEmpty))
 // Hidden rows leave every view but Hidden, whatever their status. Hidden
 // shows them all, quotes and firms you're waiting on as well as suggestions.
 const isHidden = (id) => hiddenIds.value.includes(id)
@@ -340,6 +344,12 @@ const visibleRecommended = computed(() =>
     : view.value === 'closed'
       ? hiddenRows.value
       : [],
+)
+// Re-fit when what shows changes: a tab, or the last row leaving.
+watch(
+  () => [view.value, visible.value.length, visibleOthers.value.length, visibleRecommended.value.length],
+  fitEmpty,
+  { flush: 'post' },
 )
 
 // "Details shared" under a name only when it tells rows apart: a broadcast
@@ -393,45 +403,6 @@ watch(tabs, (t) => {
 // How many firms were written to — the empty state's one line.
 const sent = computed(() => props.project.broadcast?.partnerIds?.length ?? 0)
 
-// ── Motion when a row moves ─────────────────────────────────────────────────
-// ⚠️ ONLY SHARING ANIMATES. It's the one change that moves a row on its own —
-// the firm jumps to the top — and without motion it vanished from under the
-// pointer. Sorting and filtering stay instant: they're asked for, repeated,
-// and the whole list changes, so motion there would only slow them down.
-// The rows slide to their new places (FLIP, transform only, on the Web
-// Animations API) and the moved row's background settles from gray, so the eye
-// lands on where it went. Reduced motion drops the slide and keeps the settle.
-const listEl = ref(null)
-const settled = ref(null)
-let settleTimer
-const rowEls = () => [...(listEl.value?.querySelectorAll('[data-partner]') ?? [])]
-// ⚠️ MEASURE, CHANGE, THEN WAIT — in that order. `nextTick` called before the
-// change resolves before Vue's update, so the "after" positions came back
-// unchanged and nothing moved.
-const flip = async (change, lead) => {
-  const before = new Map(rowEls().map((el) => [el.dataset.partner, el.getBoundingClientRect().top]))
-  change()
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
-  await nextTick()
-  for (const el of rowEls()) {
-    const dy = (before.get(el.dataset.partner) ?? el.getBoundingClientRect().top) - el.getBoundingClientRect().top
-    if (!dy) continue
-    // On-screen movement: a strong ease-in-out, under 300ms.
-    const anim = el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }], {
-      duration: 250,
-      easing: 'cubic-bezier(0.77, 0, 0.175, 1)',
-    })
-    // The row that moved passes over the others, on its settle background,
-    // rather than under their text.
-    if (el.dataset.partner === lead) {
-      el.style.zIndex = '1'
-      anim.onfinish = anim.oncancel = () => (el.style.zIndex = '')
-    }
-  }
-}
-
-
-
 
 // Which layout the cards take — the Demo menu's "Quote layout".
 const layout = computed(() => store.quoteLayout)
@@ -466,7 +437,11 @@ const suggestedActions = (row) =>
   row.hidden
     ? [{ kind: 'primary', label: 'Restore', onClick: () => unhide(row) }]
     : [
-        { kind: 'primary', label: 'Send', onClick: () => send(row) },
+        // Opens the draft in the conversation panel, so you see what goes and
+        // can add a note. Missing budget or description still asks first.
+        // "Contact", not "Send requirements": nothing goes until you send from
+        // the panel, and the requirements there can be removed.
+        { kind: 'primary', label: 'Contact', onClick: () => compose(row) },
         { kind: 'dismiss', label: 'Hide', icon: 'lucide-eye-off', onClick: () => hide(row) },
       ]
 
@@ -522,6 +497,9 @@ const EMPTY = {
          replies, and the page says so rather than draw an empty table. -->
     <EmptyState
       v-if="!rows.length && !others.length && !recommended.length"
+      ref="emptyEl"
+      :style="{ minHeight: emptyH }"
+      dashed
       icon="lucide-inbox"
       title="No quotes yet"
       :description="`Sent to ${sent} partners`"
@@ -577,18 +555,9 @@ const EMPTY = {
         </Tabs>
       </div>
 
-      <!-- Gone once a quote lands ("none of these" would include it) and on
-           views that aren't suggestions. Neither is a click on a row, so the
-           table never moves under the pointer. -->
-      <p
-        v-if="sharedNote && !rows.length && view === 'notSent' && visibleRecommended.length"
-        class="mt-4 text-p-base text-ink-gray-6"
-      >
-        {{ SHARED_NOTE[sharedNote] ?? `${sharedNote}.` }}
-      </p>
 
-      <div ref="listEl" class="mt-4">
-        <EmptyState v-if="!visible.length && !visibleOthers.length && !visibleRecommended.length" :icon="(EMPTY[view] ?? EMPTY.quoted).icon" :title="(EMPTY[view] ?? EMPTY.quoted).title" />
+      <div class="mt-4">
+        <EmptyState v-if="!visible.length && !visibleOthers.length && !visibleRecommended.length" ref="emptyEl" :style="{ minHeight: emptyH }" dashed :icon="(EMPTY[view] ?? EMPTY.quoted).icon" :title="(EMPTY[view] ?? EMPTY.quoted).title" />
 
         <!-- Two layouts while we choose, from the Demo menu — see
              `PartnerCard`. Rows are divided, never ruled above the first;
@@ -718,7 +687,7 @@ const EMPTY = {
       :partner-name="askingName"
       @update:open="!$event && (asking = null)"
       @update-brief="store.updateDraftBrief(project.id, $event)"
-      @send="queue(asking); asking = null"
+      @send="emit('message', { partnerId: asking.partnerId }); asking = null"
     />
   </section>
 </template>
