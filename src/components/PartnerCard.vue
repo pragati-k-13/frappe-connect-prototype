@@ -77,7 +77,12 @@ const HIRE_HOVER = 'hover:!bg-surface-gray-10 hover:!text-ink-base active:!bg-su
 
 <template>
   <!-- ── Rows: the profile card ─────────────────────────────────────── -->
-  <article v-if="layout === 'rows'" class="flex flex-col gap-4 rounded-6 border border-outline-gray-2 bg-surface-base p-5 sm:flex-row sm:gap-6">
+  <!-- ⚠️ THE BAND: an optional strip across the top of any layout, for a
+       card that's in a state the rest aren't (a hire request out). The card
+       clips it to its corners only when there is one. -->
+  <article v-if="layout === 'rows'" class="rounded-6 border border-outline-gray-2 bg-surface-base" :class="$slots.band && 'overflow-hidden'">
+    <slot name="band" />
+    <div class="flex flex-col gap-4 p-5 sm:flex-row sm:gap-6">
     <div class="min-w-0 flex-1">
       <!-- One line: who, and what they quoted. The logo is sized to that one
            line, with nothing under the name. -->
@@ -140,6 +145,7 @@ const HIRE_HOVER = 'hover:!bg-surface-gray-10 hover:!text-ink-base active:!bg-su
         @click="a.onClick?.()"
       />
     </div>
+    </div>
   </article>
 
   <!-- ── Soft: one outline, a rule above the actions ──────────────────────── -->
@@ -149,8 +155,9 @@ const HIRE_HOVER = 'hover:!bg-surface-gray-10 hover:!text-ink-base active:!bg-su
   <article
     v-else-if="layout === 'soft'"
     class="rounded-5 border bg-surface-base transition-[box-shadow,border-color]"
-    :class="active ? 'border-outline-gray-3 shadow-sm' : 'border-outline-gray-2'"
+    :class="[active ? 'border-outline-gray-3 shadow-sm' : 'border-outline-gray-2', $slots.band && 'overflow-hidden']"
   >
+    <slot name="band" />
     <!-- The card's two parts: who and what they quoted, then the actions
          behind an edge-to-edge rule. -->
     <div class="fc-quote-card px-5 pb-4 pt-5">
@@ -261,7 +268,8 @@ const HIRE_HOVER = 'hover:!bg-surface-gray-10 hover:!text-ink-base active:!bg-su
   </article>
 
   <!-- ── Cards ────────────────────────────────────────────────────────── -->
-  <article v-else class="rounded-6 border border-outline-gray-1 bg-surface-base">
+  <article v-else class="rounded-6 border border-outline-gray-1 bg-surface-base" :class="$slots.band && 'overflow-hidden'">
+    <slot name="band" />
     <div class="px-5 pb-4 pt-5">
       <div class="flex items-center gap-2.5">
         <Avatar

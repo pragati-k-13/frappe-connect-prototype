@@ -623,34 +623,36 @@ const EMPTY = {
             :partner="row.partner"
             :layout="layout"
             :active="activeId === row.partnerId"
-            :weeks="requested(row) ? null : row.weeks"
+            :weeks="row.weeks"
             :note="row.note"
             :actions="quoteActions(row)"
           >
+            <!-- ⚠️ THE REQUESTED QUOTE'S BAND: a blue strip across the card's
+                 top says what sets it apart, and when the request lapses.
+                 The other cards keep their full weight; the corner keeps
+                 price over weeks, like theirs. -->
+            <template v-if="requested(row)" #band>
+              <div class="flex items-center justify-between gap-3 bg-surface-blue-1 py-2 pl-4 pr-5">
+                <span class="inline-flex items-center gap-2 text-base font-medium text-ink-gray-7">
+                  <StageDot color="bg-surface-blue-7" />Hire requested
+                </span>
+                <span class="text-sm tabular-nums text-ink-gray-6">{{ hireDaysLeft }} {{ hireDaysLeft === 1 ? 'day' : 'days' }} left</span>
+              </div>
+            </template>
             <template #badges>
               <!-- In Closed, which no it was. -->
               <Badge v-if="isHidden(row.partnerId)" theme="gray" label="Hidden" />
               <Badge v-else-if="row.state === 'not-interested'" theme="gray" label="Not interested" />
             </template>
             <template #aside>
-              <!-- The requested quote: its status and the days it has left
-                   over the price, and the weeks beside the price (not under
-                   it), so the corner stays two lines like every other card's. -->
-              <span class="flex flex-col items-end gap-0.5">
-                <span v-if="requested(row)" class="mb-0.5 inline-flex items-center gap-2 text-base text-ink-gray-7">
-                  <StageDot color="bg-surface-blue-7" />Hire requested
-                  <span class="text-ink-gray-6">· {{ hireDaysLeft }} {{ hireDaysLeft === 1 ? 'day' : 'days' }} left</span>
-                </span>
-                <!-- ⚠️ A QUOTE FROM BEFORE THE REQUIREMENTS CHANGED gets a history
-                     icon before its price, named by the tooltip — once per
-                     quote, not a badge on every row. -->
-                <span class="inline-flex items-baseline gap-1.5">
-                  <Tooltip v-if="row.stale" text="Quoted before your requirements changed">
-                    <span tabindex="0" class="lucide-history size-4 shrink-0 self-center rounded-3 text-ink-gray-5 focus-visible:focus-ring" aria-label="Quoted before your requirements changed" />
-                  </Tooltip>
-                  <span class="text-lg font-semibold tabular-nums text-ink-gray-7">{{ row.price }}</span>
-                  <span v-if="requested(row)" class="text-sm tabular-nums text-ink-gray-6">· {{ row.weeks }} weeks</span>
-                </span>
+              <!-- ⚠️ A QUOTE FROM BEFORE THE REQUIREMENTS CHANGED gets a history
+                   icon before its price, named by the tooltip — once per
+                   quote, not a badge on every row. -->
+              <span class="inline-flex items-center gap-1.5">
+                <Tooltip v-if="row.stale" text="Quoted before your requirements changed">
+                  <span tabindex="0" class="lucide-history size-4 shrink-0 rounded-3 text-ink-gray-5 focus-visible:focus-ring" aria-label="Quoted before your requirements changed" />
+                </Tooltip>
+                <span class="text-lg font-semibold tabular-nums text-ink-gray-7">{{ row.price }}</span>
               </span>
             </template>
           </PartnerCard>
