@@ -48,7 +48,7 @@ export const partnerThreads = () => [
     stage: 'Negotiation',
     owner: 'farhan-qureshi',
     probability: 'Warm',
-    project: 'Warehouse barcode workflow',
+    project: 'ERPNext setup',
     brief: {
       scope:
         'Barcode scanning on goods receipt, wired into our WMS. Today it is a numbered folder per delivery and a spreadsheet nobody trusts, so stock on hand is a guess by Friday. We supply rail and defence subcontractors and are audited against IRIS and ISO 9001 every year, so it needs e-invoicing, opening balances from Tally, and a part-by-part audit trail we can show an auditor.',

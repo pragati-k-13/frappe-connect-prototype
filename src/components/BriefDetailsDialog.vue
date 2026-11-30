@@ -1,9 +1,10 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Alert, Button, Dialog, ScrollArea, dialog } from 'frappe-ui'
 import RequirementsForm from './RequirementsForm.vue'
 import BriefSummary from './BriefSummary.vue'
 import { useScrollFade } from '../lib/scrollFade'
+import { useConnectStore } from '../stores/connect'
 
 // Everything on a brief that is not the first thing you need from it.
 //
@@ -50,6 +51,9 @@ const props = defineProps({
   // The company's name, when it went out with these requirements rather than
   // separately (a pack booking, a direct contact). Leads the facts.
   companyName: { type: String, default: '' },
+  // Name the project first: where it isn't already on screen (Messages, or an
+  // earlier project's message in the project page's panel).
+  showProject: { type: Boolean, default: false },
   // The project these requirements belong to — what Edit edits.
   projectId: { type: String, default: null },
   // After Send: close (a thread, which scrolls to the new update card), or stay
@@ -58,6 +62,9 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['update:open', 'saved'])
+const store = useConnectStore()
+// The edit alert's promise holds only once someone has quoted.
+const hasQuotes = computed(() => Boolean(store.projects.find((p) => p.id === props.projectId)?.bids?.length))
 
 // ── Editing, in place ───────────────────────────────────────────────────────
 // ⚠️ ONE DIALOG, TWO STATES. Edit used to close this dialog and open a second
@@ -68,14 +75,20 @@ const editing = ref(false)
 const form = ref(null)
 watch(
   () => props.open,
-  (isOpen) => isOpen && (editing.value = false),
+  (isOpen) => isOpen && ((editing.value = false), (lockShown.value = false)),
 )
 // The fade at the scroll edge, while more is below — see `useScrollFade`.
 const scroller = ref(null)
 const { more, remeasure } = useScrollFade(scroller)
 watch(editing, remeasure)
 
-const editActions = [{ label: 'Edit', variant: 'subtle', iconLeft: 'lucide-pencil', onClick: () => (editing.value = true) }]
+// The word alone: no pencil.
+const editActions = [{ label: 'Edit', variant: 'subtle', onClick: () => (editing.value = true) }]
+// ⚠️ A TEMPORARY LOCK KEEPS EDIT. While editing could come back (a hire
+// request out), Edit stays where it always is and, pressed, says why above it.
+// It isn't disabled: a disabled button can't explain itself. A lock with no
+// way back (hired, `editable` false) is the line alone.
+const lockShown = ref(false)
 
 // ⚠️ UNSAVED EDITS ARE ASKED ABOUT, NOT DROPPED. Cancel, ×, Esc and the overlay
 // all come through here; with nothing changed they just leave.
@@ -133,22 +146,28 @@ const send = () => {
         viewport-class="pr-4 sm:pr-6"
       >
       <!-- Editing: what Send does that the button can't say, read before the
-           fields rather than found beside Send. A frappe-ui Alert; it names
-           the pending hire request when there is one. -->
+           fields rather than found beside Send. A frappe-ui Alert, shown once
+           a partner has quoted. -->
       <div v-if="editing" class="space-y-6">
         <Alert
+          v-if="hasQuotes"
           theme="blue"
           title="Partners who quoted will confirm or re-quote"
-          :description="form?.requester ? `Sending declines ${form.requester.name}’s hire request. They can send a new one.` : undefined"
         />
         <RequirementsForm ref="form" :project-id="projectId" />
       </div>
-      <BriefSummary v-else :brief="brief" :own="own" :omit="omit" :previous="previous" :company-name="companyName" />
+      <BriefSummary v-else :brief="brief" :own="own" :omit="omit" :previous="previous" :company-name="companyName" :show-project="showProject" />
       </ScrollArea>
     </template>
     <!-- Edit goes through `actions`, so frappe-ui lays it out: a single action
          in a `md` dialog is full width. The slot is only for the lock note. -->
-    <template v-if="lockNote" #actions>
+    <template v-if="lockNote && editable && projectId && !editing" #actions>
+      <!-- Its line is always there, hidden until Edit is pressed, so showing
+           it moves nothing (the dialog is centred and would grow both ways). -->
+      <p class="mb-3 text-p-sm text-ink-gray-7" :class="lockShown ? '' : 'invisible'" role="status">{{ lockShown ? lockNote : '' }}&#8203;</p>
+      <Button class="w-full" variant="subtle" label="Edit" @click="lockShown = true" />
+    </template>
+    <template v-else-if="lockNote" #actions>
       <p class="text-p-sm text-ink-gray-6">{{ lockNote }}</p>
     </template>
     <!-- Editing: Cancel and Send. Who it goes to is on the button; it turns

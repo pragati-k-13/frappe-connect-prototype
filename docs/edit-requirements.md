@@ -13,12 +13,12 @@ Requirements are a snapshot: what partners quoted against. Today they can only b
 ## Scope of an edit
 
 - An edit always changes the project's requirements, for every partner who has them. There is no "this partner only" option; anything for one partner goes as a message in that thread.
-- The save button says who it goes to: "Send to 6 partners", using the real count. A blue banner at the top of the form says what sending asks: "Partners who quoted will confirm or re-quote". No confirmation dialog after. It stays disabled until a field changes; a send with nothing changed used to do nothing, silently. (Changed 2026-11-14: the line used to repeat the count the button already shows.)
+- The save button says "Send update" once firms have the requirements, and "Save" before any do, with no count (changed 2026-11-30: numbers stay out of buttons; it said "Send to 6 partners", then "Send"). Requirements not sent yet can be edited too, from the same dialog. Once a partner has quoted, a blue banner at the top of the form says what sending asks: "Partners who quoted will confirm or re-quote". No confirmation dialog after. It stays disabled until a field changes; a send with nothing changed used to do nothing, silently. (Changed 2026-11-14: the line used to repeat the count the button already shows.)
 - The city and tier chips carry no counts here. An edit goes to the same partners whatever is picked, so the picks only change what the requirements say; a count made them read as a recipient filter.
 - Recipients: every partner with the requirements (no reply yet, quoted, Interested) and partners who declined. Not partners the business marked Not interested.
 - Fields: the written text, budget, timeline, apps, how you handle this today, what you want fixed, and who they're looking for. Modules aren't editable yet: the app has no modules picker. Industry and size stay in Settings.
 - Editing happens in the Requirements dialog itself (changed 2026-11-15; it was a separate Edit requirements dialog). Edit turns the body into fields; the title stays "Your requirements" and the footer becomes Cancel and Send. Cancel goes back to reading in place. Cancel, × or Esc with unsaved changes ask "Discard changes?" first.
-- Reading and editing share one order: the short answers first, the description last. Reading is one label-and-value list (budget, timeline, apps, modules, today, to fix, looking for, company), then the description; a long description only lengthens the end. Editing follows it: budget and timeline side by side, apps, how you handle this today, what you want fixed, partner city and tier side by side, then the description, which grows with its text so the dialog has one scroll.
+- Reading is label-and-value rows (changed 2026-11-30), each label with a gray icon, in the project header's order: apps, modules, budget, timeline, partners, today, to fix, company; then the description as body text under a rule. Editing is a form with labels above the fields: budget and timeline side by side, apps, how you handle this today, what you want fixed, partner region (the directory's picker, every country under its region), partner city and tier side by side, then the description, which grows with its text so the dialog has one scroll. (Edit rows in the reading layout were tried and dropped: label-left fields read as a settings panel, the short labels lost their questions, and fields were cramped on phones.)
 - "How you handle this today" and "What you want fixed" belong to the project, not the company: a warehouse project and a payroll project start from different places, and a company-wide answer goes stale once a project lands. A new project starts from the company's answers. They're editable here.
 - Company (industry and size) shows in the reading list, because partners see it. It isn't in the edit form: it's changed in Settings.
 - Long option lists are selects, not chip rows: timeline, what you want fixed, partner city and tier. City and tier read "Any city" / "Any tier" when nothing is picked. Where the chips remain (the partner filters, the first send), each row starts with an "Any" chip, on by default.
@@ -40,7 +40,7 @@ Requirements are a snapshot: what partners quoted against. Today they can only b
 
 ## Quotes
 
-- After any edit, every existing quote shows "Quoted before the requirements changed" until its partner acts. No rule decides which fields count; the partner judges whether the change affects their price.
+- After an edit to the work (description, apps or modules), every existing quote shows "Quoted before the requirements changed" until its partner acts. Budget, timeline and the other fields change the terms around the same work: partners are told, and their quotes stand. (Changed 2026-11-29: any edit used to flag every quote, leaving the partner to judge. `SCOPE_PARTS` in `data/messages.js` holds the list.)
 - The partner responds on the update message with two subtle buttons: "Send new quote" or "Quote still stands". "Quote still stands" confirms the figure against the new version and clears the flag.
 - A later edit flags confirmed quotes again, the same way.
 - A new quote marks the old card "Replaced". Compare quotes shows each partner's latest quote only.
@@ -58,7 +58,7 @@ Requirements are a snapshot: what partners quoted against. Today they can only b
 - From a thread: the business lands back in that thread, scrolled to the new update card, with a toast "Sent to 6 partners".
 - From the project page: they stay on it, and the "Updated" line changes.
 - Nothing changed: Send closes the editor and posts nothing.
-- Send fails: the editor stays open with the edits kept, and an inline error. Closing without saving sends nothing and leaves any hire request as it was.
+- Send fails: the editor stays open with the edits kept, and an inline error. Closing without saving sends nothing.
 
 ## Partner responses
 
@@ -69,7 +69,6 @@ Requirements are a snapshot: what partners quoted against. Today they can only b
 
 ## Locks
 
-- While a hire request is pending, Edit stays available. A hire request comes from the partner and waits on the business, so saving declines it: the editor adds "Saving declines Promantia's hire request. They can send a new one.", and the save button becomes "Decline request and send". Closing the editor changes nothing. The thread shows the declined request, then "Requirements updated".
 - After hire, editing is locked. The Requirements dialog has no Edit button, and a one-line note says "Hired. Changes go through Promantia now".
 
 ## Feedback

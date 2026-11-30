@@ -22,6 +22,7 @@ const props = defineProps({
   omit: { type: Array, default: () => [] },
   previous: { type: Object, default: null },
   companyName: { type: String, default: '' },
+  showProject: { type: Boolean, default: false },
 })
 
 // A pack booking's requirements rather than a brief: the packs stand in for the
@@ -51,19 +52,24 @@ const listLayout = computed(() => !packs.value)
 const rowsOf = (b) => {
   const apps = (b.projectApps ?? []).map((v) => PROJECT_APPS.find((a) => a.value === v)?.label ?? v)
   const fixed = problemLabels((b.problems ?? []).filter((p) => !(p === 'integration' && b.operations === 'disconnected')))
+  // In the project header's order (apps, budget, timeline, partners), each
+  // with a gray icon: colour stays on the header's pills.
   return [
-    { label: 'Budget', text: budgetLabel(b.budget), fact: true },
-    { label: 'Timeline', text: b.timeline ? timelineLabel(b.timeline) : '', fact: true },
-    { label: 'Apps', text: apps.join(', '), fact: true },
-    { label: 'Modules', text: scopeSentence(b.modules) || '' },
+    { label: 'Project', icon: 'lucide-briefcase-business', text: props.showProject ? (b.project ?? '') : '' },
+    { label: 'Apps', icon: 'lucide-layout-grid', text: apps.join(', '), fact: true },
+    { label: 'Modules', icon: 'lucide-boxes', text: scopeSentence(b.modules) || '' },
+    { label: 'Budget', icon: 'lucide-wallet', text: budgetLabel(b.budget), fact: true },
+    { label: 'Timeline', icon: 'lucide-calendar', text: b.timeline ? timelineLabel(b.timeline) : '', fact: true },
+    { label: 'Partners', icon: 'lucide-globe', text: criteriaShort({ country: b.country, segments: b.segments }, b) },
     {
       label: 'Today',
+      icon: 'lucide-wrench',
       text: [operationsLabel(b.operations), b.apps?.length ? `${props.own ? 'You use' : 'Uses'} ${listOf(b.apps)}` : ''].filter(Boolean).join('. '),
     },
-    { label: 'To fix', text: fixed.join('\n') },
-    { label: 'Looking for', text: criteriaShort({ country: b.country, segments: b.segments }, b) },
+    { label: 'To fix', icon: 'lucide-target', text: fixed.join('\n') },
     {
       label: 'Company',
+      icon: 'lucide-building-2',
       // The name leads when it went out with the brief (Contact, a direct
       // contact), so the business sees it is shared.
       text: [props.companyName, b.segments?.[0], b.employees ? `${b.employees} people` : ''].filter(Boolean).join(' · '),
@@ -108,18 +114,24 @@ const focus = computed(() => (packs.value ? (props.brief?.focus ?? '').trim() : 
 
 <template>
   <div v-if="listLayout" class="flex flex-col gap-6">
-    <dl class="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-4 text-base">
+    <!-- Label-and-value rows, Linear's properties list: a gray icon and the
+         label, then the value. The edit form keeps the same rows. -->
+    <dl class="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-base">
       <template v-for="r in rows" :key="r.label">
-        <dt class="text-ink-gray-6">{{ r.label }}</dt>
-        <dd class="whitespace-pre-line text-ink-gray-8">
-          <template v-if="r.was"><s class="block text-ink-gray-5" aria-hidden="true">{{ r.was }}</s></template>{{ r.text }}<span v-if="r.was" class="sr-only">, was {{ r.was }}</span>
+        <dt class="flex min-h-7 items-center gap-2 self-start text-ink-gray-6">
+          <span :class="r.icon" class="size-4 shrink-0 text-ink-gray-5" aria-hidden="true" />{{ r.label }}
+        </dt>
+        <dd class="flex min-h-7 items-center whitespace-pre-line py-1 text-ink-gray-8">
+          <span>
+          <template v-if="r.was"><s class="block text-ink-gray-5" aria-hidden="true">{{ r.was }}</s></template>{{ r.text }}<span v-if="r.was" class="sr-only">, was {{ r.was }}</span></span>
         </dd>
       </template>
     </dl>
-    <section v-if="!omit.includes('description') && brief.scope" class="flex flex-col gap-2">
-      <h4 class="text-base font-medium text-ink-gray-8">Description</h4>
-      <p class="whitespace-pre-line text-p-base leading-relaxed text-ink-gray-6">{{ brief.scope }}</p>
-    </section>
+    <!-- The description as the body text it is, under a rule. -->
+    <p
+      v-if="!omit.includes('description') && brief.scope"
+      class="whitespace-pre-line border-t border-outline-gray-1 pt-5 text-p-base leading-relaxed text-ink-gray-7"
+    >{{ brief.scope }}</p>
   </div>
   <div v-else class="flex flex-col gap-7">
     <!-- The deciding facts, straight under the title. The one loud thing

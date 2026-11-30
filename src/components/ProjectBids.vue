@@ -1,27 +1,24 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { Avatar, Badge, Button, Dropdown, ScrollArea, Tooltip, toast } from 'frappe-ui'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Badge, Button, Dropdown, ScrollArea, TabList, TabTrigger, Tabs, Tooltip, toast } from 'frappe-ui'
 import StageDot from './StageDot.vue'
-import TierIcon from './TierIcon.vue'
+import PartnerCard from './PartnerCard.vue'
 import EmptyState from './EmptyState.vue'
 import SendRequirementsDialog from './SendRequirementsDialog.vue'
 import NotInterestedDialog from './NotInterestedDialog.vue'
-import { List, ListCell, ListHeader, ListHeaderCell, ListHeaderCellSort, ListRow } from 'frappe-ui/list'
-import IconMessage from '~icons/lucide/message-square'
-import IconMore from '~icons/lucide/ellipsis'
-import { PARTNERS, cityOf } from '../data/partners'
-import { logoFor } from '../data/logos'
+import { PARTNERS } from '../data/partners'
 import { quoteStanding } from '../data/messages'
 import { MISS_LABEL, briefErrors, fitRank, recommendedPartners } from '../data/custom'
-import { SEND_HOLD_MS, useConnectStore } from '../stores/connect'
+import { HIRE_REQUEST_DAYS, useConnectStore } from '../stores/connect'
+import { askCancelHire } from '../lib/cancelHire'
 import { INTEREST_STEP } from '../data/features'
 
 // The replies to a broadcast, and the whole of choosing a partner.
 //
-// ⚠️ ONE TABLE FROM THE START. Before anything is sent it lists the recommended
-// partners, each with its own Send; sending changes a row's status, not the
-// table. It used to be a separate list ("N matching partners") with one Share
+// ⚠️ ONE LIST FROM THE START. Before anything is sent it lists the recommended
+// partners, each with its own Send; sending changes a card's status, not the
+// list. It used to be a separate list ("N matching partners") with one Share
 // button to all of them, which changed shape on sharing and, when nobody
 // matched, left the project on an empty state with nothing to do.
 //
@@ -29,32 +26,34 @@ import { INTEREST_STEP } from '../data/features'
 // quote lands in the partner's own thread; the numbers are pulled together
 // here, against the project they were quoted for.
 //
-// ⚠️ ONE LIST, NARROWED BY A FILTER. It was two tabs, Interested and Others,
-// and the tabs read as two separate lists: most quotes sat behind the second
-// one, and Hire existed only on the first, so nothing said you could hire a
-// firm you had not marked first. Now every quote is in All quotes and every
-// row can be hired.
+// ⚠️ TABS BY STATUS, NOT BY PREFERENCE. An earlier version had two tabs,
+// Interested and Others, which split the quotes themselves: most sat behind
+// the second, and Hire existed only on the first. Now every quote is in one
+// tab, Quotes, and every quote can be hired; the other tabs hold firms you
+// can't decide on yet (waiting, declined, suggested) or have set aside.
 //
 // ⚠️ "SHARE DETAILS", NOT "INTERESTED". The gesture posts the company's name
 // and contact details into the partner's thread (`setBidState`). A word for a
 // preference hid that; the label now says what it does, and the row says
 // "Details shared" once done. The stored state is still `'shortlisted'`.
 //
-// ⚠️ THREE COLUMNS, NOT FOUR, AND THREE CONTROLS A ROW. Quote and Timeline
-// were two columns for one offer, and Share details sat in the row beside
-// them — dark text repeated on every row, read before the price. Now the quote
-// stacks its weeks under it, Share details lives in More, and a shared firm
-// says so under its name. Hire also shares details, so the row's path is
-// still one click.
+// ⚠️ CARDS, NOT A TABLE — see `PartnerCard`. Each quote is the partner, its
+// note, the price right-aligned with when it was quoted, and Hire, Message and
+// Not interested stacked behind a rule. Hide and Share details left the quote
+// cards with the More menu; Not interested is the way to set a quote aside.
 //
-// ⚠️ NOT INTERESTED HAS A VIEW OF ITS OWN, with Restore. It used to leave the
-// list with only the toast's Undo as a way back — miss the toast and the firm
-// was gone from this page for good.
+// ⚠️ NOT INTERESTED HAS A VIEW OF ITS OWN, so a firm you passed on is still
+// findable. There's no Restore there: the firm was told, and the way back is a
+// message.
 const props = defineProps({
   project: { type: Object, required: true },
+  // The partner whose conversation is open in the page's panel.
+  activeId: { type: String, default: null },
 })
 
-const emit = defineEmits(['choose'])
+// `message`: open a partner's conversation in the page's panel, `{ partnerId,
+// reply }` — `reply` when it came from the quote's note, to answer it.
+const emit = defineEmits(['choose', 'message'])
 
 const store = useConnectStore()
 
@@ -72,34 +71,24 @@ const isStale = (partnerId) => {
   return i >= 0 && quoteStanding(msgs, i) === 'stale'
 }
 
-// ⚠️ SORTABLE BY PARTNER, QUOTE AND TIMELINE, the Invoices page's pattern:
-// a column starts at its natural order (names A to Z, cheapest and shortest
-// first) and a second click flips it. Either way the firm that asked to be
-// hired stays first, so the notice above has its row.
+// ⚠️ SORTED FROM ONE MENU: partner, quote, timeline or arrival. Whatever the
+// sort, the quote you sent a hire request to stays first: with no alert above
+// the list, its card is where the request shows.
 //
-// ⚠️ WITH NO COLUMN CHOSEN, THE ORDER QUOTES ARRIVED — NOT TIER. People pick
+// ⚠️ WITH NO SORT CHOSEN, THE ORDER QUOTES ARRIVED — NOT TIER. People pick
 // from the top rows, so a tier-first order handed most broadcasts to the same
 // few Gold firms on position alone, and their wins kept them on top. Arrival
 // order is neutral, rewards replying promptly, and stays put between visits.
-// The tier badge on the row still lets a business choose for tier. A re-quote
-// keeps the row where its first quote put it.
+// The tier badge on the card still lets a business choose for tier. A re-quote
+// keeps the card where its first quote put it.
 //
 // ⚠️ FIRMS YOU SHARED DETAILS WITH COME FIRST in that default order — they are
-// the ones you are taking forward. A column sort is a request for that order
+// the ones you are taking forward. A chosen sort is a request for that order
 // and only that, so it doesn't group them.
 const sort = ref({ key: null, dir: 'asc' })
-const sortBy = (key) => {
-  sort.value =
-    sort.value.key === key ? { key, dir: sort.value.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }
-}
-const dirOf = (key) => (sort.value.key === key ? sort.value.dir : null)
 
-// ⚠️ THE SAME SORT, NAMED, BESIDE THE FILTER. The headers sort too, but their
-// arrows show only on hover — so on a touch screen sorting didn't exist, and
-// nothing said why the list was in the order it was in. The button names the
-// order ("Arrived first") and the headers and it share one state.
 // ⚠️ BEST FIT BY DEFAULT, and the controls are there from the start. The
-// table now opens before anything is sent, when "Arrived first" orders
+// list now opens before anything is sent, when "Arrived first" orders
 // nothing. Best fit is the recommendation's own order; among quotes that fit
 // equally it falls back to arrival, so the neutral order the comment above
 // argues for still decides between them.
@@ -133,6 +122,7 @@ const byFit = (a, b) => (rank.value.get(a.partnerId) ?? 999) - (rank.value.get(b
 // a price or timeline order has nothing to order them by.
 const orderUnquoted = (a, b) =>
   sort.value.key === 'partner' ? (sort.value.dir === 'asc' ? 1 : -1) * COMPARE.partner(a, b) : byFit(a, b)
+const pinned = (r) => (props.project.hire?.partnerId === r.partnerId ? 0 : 1)
 const rows = computed(() => {
   const { key, dir } = sort.value
   const sign = dir === 'asc' ? 1 : -1
@@ -146,11 +136,7 @@ const rows = computed(() => {
       arrivedAt: arrivedAt(bid.partnerId),
     }))
     .filter((r) => r.partner)
-    .sort(
-      (a, b) =>
-        (b.partnerId === props.project.hireRequest) - (a.partnerId === props.project.hireRequest) ||
-        (key ? sign * COMPARE[key](a, b) : byDefault(a, b)),
-    )
+    .sort((a, b) => pinned(a) - pinned(b) || (key ? sign * COMPARE[key](a, b) : byDefault(a, b)))
 })
 
 // ⚠️ EVERYONE IT WENT TO STAYS IN THE LIST. The firms that haven't quoted
@@ -225,11 +211,11 @@ const hide = (row) => {
     action: { label: 'Undo', onClick: () => store.setHidden(props.project.id, row.partnerId, false) },
   })
 }
-// ⚠️ A MISS EVERY ROW SHARES IS SAID ONCE, above the table, not on six rows.
-// Repeated, it stopped telling the rows apart.
-// Decided once, when the page opens with nothing sent: computed live, the line
-// left on the first Send and pulled the table up under the pointer. The firms
-// sent to after that came from the same list, so the sentence stays true.
+// ⚠️ A MISS EVERY ROW SHARES IS NOT SAID AT ALL: on six rows it stopped
+// telling them apart, and the line above the table that replaced it was cut
+// (2026-11-30). A note shows only where it sets one firm apart. Decided once,
+// when the page opens with nothing sent, so notes don't appear on the cards
+// still left as firms are contacted.
 const sharedNote = (() => {
   if (written.value.length || rows.value.length) return ''
   const notes = new Set(recommended.value.map((r) => r.note))
@@ -237,57 +223,28 @@ const sharedNote = (() => {
   return notes.size === 1 && only ? only : ''
 })()
 
-// ⚠️ NO CONFIRMATION. The requirements are in the rail and each Send names one
-// firm, so a dialog would repeat the page. The send is held for a few seconds
-// and the toast's Undo takes it back — see `queueSend`. The dialog opens only
-// when the budget or description is missing.
+// The dialog that asks for a missing budget or description before the draft.
 const asking = ref(null)
 // Kept after `asking` clears, so the title doesn't empty while the dialog fades.
 const askingName = ref('')
-const send = (row) => {
+// Opens the draft in the conversation panel, where the requirements go out.
+// A missing budget or description is asked for first, then the draft opens.
+const compose = (row) => {
   if (Object.keys(briefErrors(brief.value)).length) {
     asking.value = row
     askingName.value = row.partner.name
     return
   }
-  queue(row)
-}
-const queue = (row) => {
-  const id = `send-${row.partnerId}`
-  // Sonner pauses its timer on hover; the hold doesn't. Closing the toast when
-  // the send goes out keeps Undo from outliving what it could undo.
-  flip(() => store.queueSend(props.project.id, row.partnerId, () => toast.dismiss(id)), row.partnerId)
-  // ⚠️ WHAT WENT IS SAID HERE, not in a line above the table: at the moment
-  // it happens, while Undo can still take it back.
-  toast(`Sent to ${row.partner.name} with your company details`, {
-    id,
-    duration: SEND_HOLD_MS,
-    action: { label: 'Undo', onClick: () => store.cancelSend(props.project.id, row.partnerId) },
-  })
+  emit('message', { partnerId: row.partnerId })
 }
 
-// The shared miss as a sentence: what it means for these firms.
-const SHARED_NOTE = {
-  'Above your budget': 'None of these usually take projects at your budget.',
-  'Other industries': 'None of these have worked in your industry.',
-  'Outside your region': 'None of these are in your region.',
-}
 
-// ⚠️ ONE HEADING AT EVERY STAGE. It was "Recommended partners" until the first
-// quote and "Hire a partner" after: neither named the whole table, and the
-// page's title changed while you were away. Finding a partner is true from the
-// first suggestion to the hire, and the table goes once you hire.
-const heading = 'Find a partner'
 // Which of these rows each view shows: a firm marked Not interested before it
 // quoted sits in that view with the quotes marked the same way.
 const OTHERS_IN = {
-  all: (r) => r.status !== 'passed',
   quoted: () => false,
   waiting: (r) => r.status === 'waiting' || r.status === 'sending',
   notSent: () => false,
-  declined: (r) => r.status === 'declined',
-  passed: (r) => r.status === 'passed',
-  hidden: () => false,
 }
 
 // The lead list's status style: a dot and a word. Waiting is still open, so it
@@ -316,57 +273,62 @@ const sendNotInterested = (payload) => {
   toast.success(`Sent to ${row.partner.name}`)
   declining.value = null
 }
-const moreForOther = (row) =>
-  [
-    narrow.value && {
-      label: 'Message',
-      icon: 'lucide-message-square',
-      onClick: () => router.push({ name: 'messages', query: { thread: row.partnerId } }),
-    },
-    !isHidden(row.partnerId) && row.status !== 'sending' && row.status !== 'passed' && {
-      label: 'Hide',
-      icon: 'lucide-eye-off',
-      onClick: () => hide(row),
-    },
-    row.status === 'waiting' && {
-      label: 'Not interested…',
-      icon: 'lucide-ban',
-      onClick: () => passOn(row),
-    },
-  ].filter(Boolean)
 
 // ⚠️ VIEWS BY STATUS, the words the Quote column already uses. "Details
 // shared" was a view when sharing was a separate step; every Send shares them
 // now, so it no longer splits the list.
 const VIEWS = {
-  all: { label: 'All', match: (r) => r.state !== 'not-interested' },
-  quoted: { label: 'Quoted', match: (r) => r.state !== 'not-interested' },
-  waiting: { label: 'Awaiting quote', match: () => false },
-  notSent: { label: 'Suggested', match: () => false },
-  // Their no and yours are different filters: one ends the firm's interest,
-  // the other yours.
-  declined: { label: 'Declined', match: () => false },
-  passed: { label: 'Not interested', match: (r) => r.state === 'not-interested' },
-  hidden: { label: 'Hidden', match: () => false },
+  quoted: { match: (r) => r.state !== 'not-interested' && !r.hireDeclined },
+  waiting: { match: () => false },
+  notSent: { match: () => false },
 }
-const RECOMMENDED_IN = { all: true, notSent: true }
-const view = ref('all')
+const RECOMMENDED_IN = { notSent: true }
+const view = ref('quoted')
+
+// ⚠️ AN EMPTY STATE FILLS THE SCREEN, short of the bottom edge: it grows by
+// whatever room the page leaves below it, so the page's own bottom padding
+// stays as the gap. Measured from the scroll area, on open, on a tab or
+// window change; a page taller than the screen leaves it at its own height.
+const emptyEl = ref(null)
+const emptyH = ref(null)
+const fitEmpty = async () => {
+  emptyH.value = null
+  await nextTick()
+  const el = emptyEl.value?.$el
+  const vp = el?.closest('[data-slot="scroll-area-viewport"]')
+  if (!el || !vp) return
+  // The viewport's own scrollHeight never drops below its height, so the
+  // room left is read off the content inside it.
+  const content = Math.max(...[...vp.children].map((c) => c.offsetHeight))
+  const slack = vp.clientHeight - content
+  if (slack > 0) emptyH.value = `${el.offsetHeight + slack}px`
+}
+onMounted(() => {
+  fitEmpty()
+  window.addEventListener('resize', fitEmpty)
+})
+onBeforeUnmount(() => window.removeEventListener('resize', fitEmpty))
 // Hidden rows leave every view but Hidden, whatever their status. Hidden
 // shows them all, quotes and firms you're waiting on as well as suggestions.
 const isHidden = (id) => hiddenIds.value.includes(id)
+// ⚠️ CLOSED IS THREE NOES IN ONE TAB: the firm declined, you said not
+// interested, or you hid it. Each card still says which. Three tabs for them
+// pushed the bar past the column as soon as a suggestion appeared.
+const isClosedQuote = (r) => isHidden(r.partnerId) || r.state === 'not-interested' || Boolean(r.hireDeclined)
+const isClosedOther = (r) => isHidden(r.partnerId) || r.status === 'declined' || r.status === 'passed'
 const rowsIn = (key) =>
-  key === 'hidden'
-    ? rows.value.filter((r) => isHidden(r.partnerId))
+  key === 'closed'
+    ? rows.value.filter(isClosedQuote)
     : rows.value.filter((r) => !isHidden(r.partnerId) && VIEWS[key].match(r))
 const othersIn = (key) =>
-  key === 'hidden'
-    ? others.value.filter((r) => isHidden(r.partnerId))
+  key === 'closed'
+    ? others.value.filter(isClosedOther)
     : others.value.filter((r) => !isHidden(r.partnerId) && OTHERS_IN[key](r))
 const count = (key) =>
   rowsIn(key).length +
   othersIn(key).length +
   (RECOMMENDED_IN[key] ? recommended.value.length : 0) +
-  (key === 'hidden' ? hiddenRows.value.length : 0)
+  (key === 'closed' ? hiddenRows.value.length : 0)
 const visible = computed(() => rowsIn(view.value))
 const visibleOthers = computed(() => othersIn(view.value))
 // The rows after the quotes, in three runs — see the template.
@@ -376,7 +338,17 @@ const tail = computed(() => [
   { key: 'declined', rows: visibleOthers.value.filter((r) => r.status === 'declined') },
 ])
 const visibleRecommended = computed(() =>
-  RECOMMENDED_IN[view.value] ? recommended.value : view.value === 'hidden' ? hiddenRows.value : [],
+  RECOMMENDED_IN[view.value]
+    ? recommended.value
+    : view.value === 'closed'
+      ? hiddenRows.value
+      : [],
+)
+// Re-fit when what shows changes: a tab, or the last row leaving.
+watch(
+  () => [view.value, visible.value.length, visibleOthers.value.length, visibleRecommended.value.length],
+  fitEmpty,
+  { flush: 'post' },
 )
 
 // "Details shared" under a name only when it tells rows apart: a broadcast
@@ -384,113 +356,156 @@ const visibleRecommended = computed(() =>
 // some don't. Sent from the table, every row has it.
 const shareVaries = computed(() => INTEREST_STEP && rows.value.some((r) => r.state === 'pending'))
 
-// ⚠️ EVERY VIEW, ALWAYS, WITH ITS COUNT. Leaving out the empty ones made the
-// menu change shape as rows moved — hiding a partner added "Hidden" — and a
-// menu that rearranges itself reads as broken. A 0 says the same thing and
-// stays put; picking it shows the view's empty state.
-const viewOptions = computed(() =>
-  Object.entries(VIEWS).map(([key, v]) => ({
-    label: v.label,
-    count: count(key),
-    selected: view.value === key,
-    onClick: () => (view.value = key),
-  })),
+// The tabs, in order. Quotes and Waiting always; the rest when they hold
+// someone, so the bar doesn't carry empty tabs.
+const TAB_LABEL = {
+  quoted: 'Quotes',
+  waiting: 'Waiting',
+  notSent: 'Suggested',
+  closed: 'Closed',
+}
+const ALWAYS = ['quoted', 'waiting']
+// Each tab's dot: the colour its cards' status already uses, so tab and card
+// say the same thing. Suggested takes the hollow ring (not started); Closed
+// the gray of a no.
+const TAB_DOT = {
+  quoted: 'bg-surface-green-7',
+  waiting: STATUS.waiting.dot,
+  closed: STATUS.passed.dot,
+}
+const tabs = computed(() =>
+  Object.keys(TAB_LABEL)
+    .filter((k) => ALWAYS.includes(k) || count(k) > 0)
+    .map((k) => ({ key: k, label: TAB_LABEL[k], count: count(k) })),
 )
+// ⚠️ OPEN ON THE FIRST VIEW WITH SOMEONE IN IT — Quotes once a quote lands,
+// Waiting right after sending, Suggested before anything is sent — never on
+// an empty Quotes tab. If the open tab empties and goes (the last hidden firm
+// restored), fall back the same way.
+const firstFull = () => ['quoted', 'waiting', 'notSent'].find((k) => count(k) > 0) ?? 'quoted'
+// ⚠️ THE OPEN TAB IS IN THE URL (`?tab=waiting`), so going to Messages and
+// back lands on the tab you left, not on Quotes.
+const route = useRoute()
+const router = useRouter()
+// Links from before Closed existed name its three parts; they open Closed.
+const OLD_TAB = { declined: 'closed', passed: 'closed', hidden: 'closed' }
+const fromUrl = OLD_TAB[route.query.tab] ?? route.query.tab
+view.value = fromUrl && tabs.value.some((t) => t.key === fromUrl) ? fromUrl : firstFull()
+if (route.query.tab && route.query.tab !== view.value) router.replace({ query: { ...route.query, tab: view.value } })
+watch(view, (tab) => {
+  if (route.query.tab !== tab) router.replace({ query: { ...route.query, tab } })
+})
+watch(tabs, (t) => {
+  if (!t.some((x) => x.key === view.value)) view.value = firstFull()
+})
 
 // How many firms were written to — the empty state's one line.
 const sent = computed(() => props.project.broadcast?.partnerIds?.length ?? 0)
 
-// ── Motion when a row moves ─────────────────────────────────────────────────
-// ⚠️ ONLY SHARING ANIMATES. It's the one change that moves a row on its own —
-// the firm jumps to the top — and without motion it vanished from under the
-// pointer. Sorting and filtering stay instant: they're asked for, repeated,
-// and the whole list changes, so motion there would only slow them down.
-// The rows slide to their new places (FLIP, transform only, on the Web
-// Animations API) and the moved row's background settles from gray, so the eye
-// lands on where it went. Reduced motion drops the slide and keeps the settle.
-const listEl = ref(null)
-const settled = ref(null)
-let settleTimer
-const rowEls = () => [...(listEl.value?.querySelectorAll('[data-partner]') ?? [])]
-// ⚠️ MEASURE, CHANGE, THEN WAIT — in that order. `nextTick` called before the
-// change resolves before Vue's update, so the "after" positions came back
-// unchanged and nothing moved.
-const flip = async (change, lead) => {
-  const before = new Map(rowEls().map((el) => [el.dataset.partner, el.getBoundingClientRect().top]))
-  change()
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
-  await nextTick()
-  for (const el of rowEls()) {
-    const dy = (before.get(el.dataset.partner) ?? el.getBoundingClientRect().top) - el.getBoundingClientRect().top
-    if (!dy) continue
-    // On-screen movement: a strong ease-in-out, under 300ms.
-    const anim = el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }], {
-      duration: 250,
-      easing: 'cubic-bezier(0.77, 0, 0.175, 1)',
-    })
-    // The row that moved passes over the others, on its settle background,
-    // rather than under their text.
-    if (el.dataset.partner === lead) {
-      el.style.zIndex = '1'
-      anim.onfinish = anim.oncancel = () => (el.style.zIndex = '')
-    }
-  }
+
+
+// Each card's actions as data — see `PartnerCard`.
+// Opens the conversation beside the list, not on Messages, so the quotes stay
+// where they were. `onReply` is the note's: the same panel, at the quote.
+const messageAction = (row) => ({
+  kind: 'secondary',
+  label: 'Message',
+  icon: 'lucide-message-square',
+  onClick: () => emit('message', { partnerId: row.partnerId }),
+  onReply: () => emit('message', { partnerId: row.partnerId, reply: true }),
+})
+// ⚠️ ONE HIRE REQUEST AT A TIME (as on staging): while one is out, no quote
+// shows Hire, and the requested one has Cancel request in place of Not
+// interested.
+const requested = (row) => props.project.hire?.partnerId === row.partnerId
+const hireDaysLeft = computed(() => {
+  const at = props.project.hire?.at
+  return at ? Math.max(1, Math.ceil(HIRE_REQUEST_DAYS - (Date.now() - at) / 864e5)) : 0
+})
+// ⚠️ CANCEL REQUEST WHERE NOT INTERESTED GOES: it's this card's "no", so it
+// takes the left of the foot, the ghost button with an icon, and asks first.
+const cancelAction = (row) => ({
+  kind: 'dismiss',
+  label: 'Cancel request',
+  icon: 'lucide-x',
+  onClick: () => askCancelHire(store, props.project.id, row.partner.name),
+})
+const quoteActions = (row) =>
+  [
+    isHidden(row.partnerId)
+      ? { kind: 'primary', label: 'Restore', onClick: () => unhide(row) }
+      : row.state !== 'not-interested' && !props.project.hire && { kind: 'primary', label: 'Hire', hire: true, onClick: () => emit('choose', row.partner) },
+    messageAction(row),
+    requested(row) && cancelAction(row),
+    !isHidden(row.partnerId) &&
+      !requested(row) &&
+      row.state !== 'not-interested' && { kind: 'dismiss', label: 'Not interested', icon: 'lucide-thumbs-down', onClick: () => passOn(row) },
+  ].filter(Boolean)
+const otherActions = (row) =>
+  [
+    isHidden(row.partnerId) && { kind: 'primary', label: 'Restore', onClick: () => unhide(row) },
+    messageAction(row),
+    row.status === 'waiting' &&
+      !isHidden(row.partnerId) && { kind: 'dismiss', label: 'Not interested', icon: 'lucide-thumbs-down', onClick: () => passOn(row) },
+  ].filter(Boolean)
+const suggestedActions = (row) =>
+  row.hidden
+    ? [{ kind: 'primary', label: 'Restore', onClick: () => unhide(row) }]
+    : [
+        // Opens the draft in the conversation panel, so you see what goes and
+        // can add a note. Missing budget or description still asks first.
+        // "Contact", not "Send requirements": nothing goes until you send from
+        // the panel, and the requirements there can be removed.
+        { kind: 'primary', label: 'Contact', onClick: () => compose(row) },
+        { kind: 'dismiss', label: 'Hide', icon: 'lucide-eye-off', onClick: () => hide(row) },
+      ]
+
+// ── Closed ──────────────────────────────────────────────────────────────────
+// ⚠️ THE SAME CARD AS WAITING (changed 2026-11-29; it was a compact list, which
+// read as a different page from the two tabs beside it). The reason sits
+// where Waiting says "Awaiting quote", with the price under it for a quote
+// you passed on. Restore goes bottom-left, where Not interested was, so the
+// undo is in the spot of the action it undoes. A decline was the partner's
+// decision, so it has no Restore.
+const closedRows = computed(() => {
+  if (view.value !== 'closed') return []
+  const quotes = visible.value.map((r) => ({
+    partnerId: r.partnerId,
+    partner: r.partner,
+    kind: isHidden(r.partnerId) ? 'hidden' : r.hireDeclined ? 'hire-declined' : 'passed',
+    reason: r.hireDeclined?.reason ?? '',
+    declinedOn: r.hireDeclined ? new Date(r.hireDeclined.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '',
+    lineId: r.hireDeclined?.lineId ?? null,
+    price: r.price,
+    back: 'Quotes',
+  }))
+  const others = visibleOthers.value.map((r) => ({
+    partnerId: r.partnerId,
+    partner: r.partner,
+    kind: isHidden(r.partnerId) ? 'hidden' : r.status,
+    back: 'Waiting',
+  }))
+  const suggested = visibleRecommended.value.map((r) => ({ partnerId: r.partnerId, partner: r.partner, kind: 'hidden', back: 'Suggested' }))
+  return [...quotes, ...others.filter((r) => r.kind !== 'declined'), ...suggested, ...others.filter((r) => r.kind === 'declined')]
+})
+const CLOSED_REASON = { passed: 'You passed', hidden: 'Hidden', declined: 'Declined to quote', 'hire-declined': 'Declined the hire' }
+const CLOSED_DOT = { passed: STATUS.passed.dot, hidden: STATUS.passed.dot, declined: STATUS.declined.dot, 'hire-declined': STATUS.declined.dot }
+const closedActions = (r) =>
+  [
+    !['declined', 'hire-declined'].includes(r.kind) && { kind: 'dismiss', label: 'Restore', icon: 'lucide-rotate-ccw', onClick: () => restore(r) },
+    messageAction(r),
+  ].filter(Boolean)
+// One toast for every Restore on these cards: where the firm went back to.
+const restore = (r) => {
+  if (r.kind === 'hidden') store.setHidden(props.project.id, r.partnerId, false)
+  else store.restorePassed(props.project.id, r.partnerId)
+  toast.success(`${r.partner.name} is back in ${r.back}`)
 }
-const shareDetails = (row) => {
-  settled.value = row.partnerId
-  clearTimeout(settleTimer)
-  settleTimer = setTimeout(() => (settled.value = null), 1200)
-  flip(() => store.setBidState(props.project.id, row.partnerId, 'shortlisted'), row.partnerId)
-  toast.success(`Details shared with ${row.partner.name}`)
-}
 
-
-// Message is on every row, so More holds Share details (until it's done) and
-// Not interested — and nothing on a row that is already not interested, where
-// More is left out.
-const router = useRouter()
-const moreFor = (row) => [
-  narrow.value && {
-    label: 'Message',
-    icon: 'lucide-message-square',
-    onClick: () => router.push({ name: 'messages', query: { thread: row.partnerId } }),
-  },
-  INTEREST_STEP && row.state === 'pending' && {
-    label: 'Share details',
-    icon: 'lucide-send',
-    onClick: () => shareDetails(row),
-  },
-  // A firm told "not interested" has its own filter; hiding it too would
-  // offer a Restore that undoes nothing the firm was told.
-  !isHidden(row.partnerId) && row.state !== 'not-interested' && {
-    label: 'Hide',
-    icon: 'lucide-eye-off',
-    onClick: () => hide(row),
-  },
-  row.state !== 'not-interested' && {
-    label: 'Not interested…',
-    icon: 'lucide-ban',
-    onClick: () => passOn(row),
-  },
-].filter(Boolean)
-
-// ⚠️ ON A PHONE, TWO COLUMNS. Three didn't fit 287px, so the list scrolled
-// sideways and the price and Hire sat off-screen with nothing saying so. Below
-// `sm` the quote moves under the city, and Message joins More.
-const query = matchMedia('(max-width: 639px)')
-const narrow = ref(query.matches)
-const onWidth = (e) => (narrow.value = e.matches)
-query.addEventListener('change', onWidth)
-onBeforeUnmount(() => query.removeEventListener('change', onWidth))
-
+// Only Quotes and Waiting can be empty: the other tabs go when they empty.
 const EMPTY = {
-  all: { icon: 'lucide-inbox', title: 'No partners yet' },
   quoted: { icon: 'lucide-inbox', title: 'No quotes yet' },
   waiting: { icon: 'lucide-clock', title: 'No quotes pending' },
-  notSent: { icon: 'lucide-send', title: 'Sent to every recommended partner' },
-  declined: { icon: 'lucide-ban', title: 'No one declined' },
-  passed: { icon: 'lucide-ban', title: 'No one marked not interested' },
-  hidden: { icon: 'lucide-eye-off', title: 'No hidden partners' },
 }
 </script>
 
@@ -500,6 +515,9 @@ const EMPTY = {
          replies, and the page says so rather than draw an empty table. -->
     <EmptyState
       v-if="!rows.length && !others.length && !recommended.length"
+      ref="emptyEl"
+      :style="{ minHeight: emptyH }"
+      dashed
       icon="lucide-inbox"
       title="No quotes yet"
       :description="`Sent to ${sent} partners`"
@@ -514,271 +532,178 @@ const EMPTY = {
            Sticky, so sort and filter stay in reach down a long list. Its own
            12px above and below (pulled back by -my-3) give the quotes room to
            pass under it; the page's fill hides them as they do. -->
-      <div class="sticky top-0 z-10 -my-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 bg-surface-base py-3">
-        <h2 class="whitespace-nowrap text-xl font-semibold text-ink-gray-8">{{ heading }}</h2>
-        <div class="flex shrink-0 items-center gap-2">
-        <!-- Both controls from the start: arriving mid-task, they rebuilt the
-             bar under the pointer. -->
-        <Dropdown :options="sortOptions" align="end">
-          <Button :label="sortLabel" icon-left="lucide-arrow-up-down" icon-right="lucide-chevron-down" />
-        </Dropdown>
-        <Dropdown :options="viewOptions" align="end">
-          <Button :label="VIEWS[view].label" icon-right="lucide-chevron-down" />
-          <template #item-suffix="{ item }">
-            <span class="text-base tabular-nums text-ink-gray-5">{{ item.count }}</span>
-          </template>
-        </Dropdown>
-        </div>
+      <!-- ⚠️ STATUS TABS, frappe-ui's ghost Tabs (no track; the active one a soft
+           gray pill — the installed "subtle" is the segmented toggle),
+           each with its status dot and a count badge, with no heading over them: the tabs say what the list is.
+           Quotes and Waiting always show; the rest only when they hold
+           someone. Sticky, so they stay in reach down a long list.
+           ⚠️ SORT SITS AT THE END OF THE TAB ROW, as a ghost button, and only
+           on Quotes — the one view a price or timeline order means anything
+           in. On its own row under the tabs it read as left behind. -->
+      <div class="sticky top-0 z-10 -mt-3 bg-surface-base pt-3">
+        <Tabs v-model="view">
+          <div class="flex items-center gap-2">
+            <!-- On a phone the tabs are wider than the column: they scroll
+                 sideways instead of running off the edge. -->
+            <ScrollArea orientation="horizontal" class="min-w-0">
+              <TabList variant="ghost" size="md" class="my-1">
+                <TabTrigger v-for="t in tabs" :key="t.key" :value="t.key" :label="t.label">
+                  <!-- The dot each status's cards use, bare: in CRM's 16px box it
+                       floated 4px clear of everything, so the tab read as having
+                       a gap where an icon should be. -->
+                  <template #prefix>
+                    <span
+                      class="size-2 shrink-0 rounded-full"
+                      :class="TAB_DOT[t.key] ?? 'border border-outline-gray-4'"
+                      aria-hidden="true"
+                    />
+                  </template>
+                  <!-- White on the active pill, which is the badge's own gray. -->
+                  <template #suffix="{ active }">
+                    <Badge size="sm" theme="gray" class="tabular-nums" :class="active ? '!bg-surface-base' : ''" :label="String(t.count)" />
+                  </template>
+                </TabTrigger>
+              </TabList>
+            </ScrollArea>
+            <span class="flex-1" />
+            <Dropdown v-if="view === 'quoted' && visible.length > 1" :options="sortOptions" align="end" class="shrink-0">
+              <Button variant="ghost" :label="sortLabel" icon-left="lucide-arrow-up-down" icon-right="lucide-chevron-down" />
+            </Dropdown>
+          </div>
+        </Tabs>
       </div>
 
-      <!-- Gone once a quote lands ("none of these" would include it) and on
-           views that aren't suggestions. Neither is a click on a row, so the
-           table never moves under the pointer. -->
-      <p
-        v-if="sharedNote && !rows.length && (view === 'all' || view === 'notSent') && visibleRecommended.length"
-        class="mt-4 text-p-base text-ink-gray-6"
-      >
-        {{ SHARED_NOTE[sharedNote] ?? `${sharedNote}.` }}
-      </p>
 
-      <div ref="listEl" class="mt-4">
-        <EmptyState v-if="!visible.length && !visibleOthers.length && !visibleRecommended.length" :icon="EMPTY[view].icon" :title="EMPTY[view].title" />
+      <div class="mt-4">
+        <EmptyState v-if="!visible.length && !visibleOthers.length && !visibleRecommended.length" ref="emptyEl" :style="{ minHeight: emptyH }" dashed :icon="(EMPTY[view] ?? EMPTY.quoted).icon" :title="(EMPTY[view] ?? EMPTY.quoted).title" />
 
-        <!-- frappe-ui's List in column mode. Static rows: each carries a
-             profile link and buttons of its own, so the row is not a target. -->
-        <ScrollArea v-else orientation="horizontal">
-          <List
-            :columns="narrow ? ['minmax(0,1fr)', 'auto'] : ['minmax(0,5fr)', 'minmax(9rem,2fr)', '8rem']"
-            :row-height="narrow ? 84 : 72"
+        <!-- Cards 16px apart (see `PartnerCard`). Quotes first, then the
+             firms you're waiting on, suggestions, and declines last. -->
+        <div v-else-if="view === 'closed'" class="space-y-4">
+          <PartnerCard
+            v-for="r in closedRows"
+            :key="r.partnerId"
+            :data-partner="r.partnerId"
+            :partner="r.partner"
+            :active="activeId === r.partnerId"
+            :actions="closedActions(r)"
           >
-            <ListHeader>
-              <ListHeaderCellSort :direction="dirOf('partner')" @click="sortBy('partner')">Partner</ListHeaderCellSort>
-              <!-- ⚠️ ALWAYS "QUOTE". A row without one says why in the same
-                   cell — Suggested, Awaiting quote, Declined — so the column
-                   means one thing at every stage. -->
-              <ListHeaderCellSort v-if="!narrow" :direction="dirOf('quote')" @click="sortBy('quote')">
-                Quote
-              </ListHeaderCellSort>
-              <ListHeaderCell><span class="sr-only">Actions</span></ListHeaderCell>
-            </ListHeader>
-            <ListRow
-              v-for="row in visible"
-              :key="row.partnerId"
-              :data-partner="row.partnerId"
-              class="!items-start pt-4"
-              :class="settled === row.partnerId ? 'fc-row-settle' : ''"
-            >
-              <!-- ⚠️ TOP-ALIGNED: the name, the price and Hire share a first
-                   line, so a row reads across. Buttons are 28px on a 20px
-                   line, so they sit 4px up to centre on it. -->
-              <!-- The firm's logo at the directory's size (`2xl`, 40px), so a
-                   quote is recognised before its name is read. -->
-              <ListCell class="!items-start gap-3">
-                <Avatar
-                  :image="logoFor(row.partnerId)"
-                  :label="row.partner.name"
-                  size="2xl"
-                  shape="square"
-                  class="fc-logo-avatar shrink-0"
-                />
-                <div class="min-w-0">
-                  <span class="flex items-center gap-2">
-                    <RouterLink
-                      :to="{ name: 'partner', params: { id: row.partnerId } }"
-                      class="truncate text-base text-ink-gray-8 hover:underline"
-                    >
-                      {{ row.partner.name }}
-                    </RouterLink>
-                    <TierIcon :tier="row.partner.tier" />
-                    <Badge v-if="project.hireRequest === row.partnerId" theme="blue" label="Requested" />
-                  </span>
-                  <span class="mt-1 flex min-w-0 items-center gap-2 text-sm text-ink-gray-6">
-                    <span class="truncate">
-                      {{ cityOf(row.partner) }}<template v-if="shareVaries && row.state === 'shortlisted'">
-                        ·
-                        <!-- What "details" means, in the hire dialog's words. The
-                             visible text is enough on its own; this adds which. -->
-                        <Tooltip text="They have your company name and contact details">
-                          <span aria-label="Details shared: they have your company name and contact details">Details shared</span>
-                        </Tooltip>
-                      </template>
-                    </span>
-                    <Badge v-if="row.stale" class="shrink-0" theme="gray" label="Quoted before the update" />
-                  </span>
-                  <span v-if="narrow" class="mt-1 block text-sm tabular-nums text-ink-gray-8">
-                    {{ row.price }} · {{ row.weeks }} weeks
-                  </span>
-                </div>
-              </ListCell>
-              <!-- The offer: price over weeks, the partner cell's two lines.
-                   ⚠️ LEFT-ALIGNED IN A SHARE OF THE WIDTH, not right-aligned in
-                   a fixed 9rem: pushed against the actions, the quotes left the
-                   middle of the table empty. Prices are tabular, so they still
-                   line up digit for digit at this length. -->
-              <ListCell v-if="!narrow" class="!items-start">
-                <div>
-                  <span class="block text-base tabular-nums text-ink-gray-8">{{ row.price }}</span>
-                  <span class="mt-1 block text-sm tabular-nums text-ink-gray-6">{{ row.weeks }} weeks</span>
-                </div>
-              </ListCell>
-              <!-- Message, Hire, then More — More always last. -->
-              <ListCell class="-mt-1 !items-start justify-end gap-1.5">
-                <!-- Message, on every quote: a question while comparing
-                     shouldn't sit behind More, whoever it's for. -->
-                <Button
-                  v-if="!narrow"
-                  variant="ghost"
-                  :aria-label="`Message ${row.partner.name}`"
-                  tooltip="Message"
-                  :route="{ name: 'messages', query: { thread: row.partnerId } }"
-                >
-                  <template #icon><IconMessage class="size-4" /></template>
-                </Button>
-                <!-- Hidden: the way back, where Hire would be. Not interested
-                     has none — the firm was told. -->
-                <Button v-if="isHidden(row.partnerId)" label="Restore" @click="unhide(row)" />
-                <Button v-else-if="row.state !== 'not-interested'" label="Hire" @click="emit('choose', row.partner)" />
-                <Dropdown v-if="moreFor(row).length" :options="moreFor(row)" align="end">
-                  <Button variant="ghost" :aria-label="`More for ${row.partner.name}`">
-                    <template #icon><IconMore class="size-4" /></template>
-                  </Button>
-                </Dropdown>
-              </ListCell>
-            </ListRow>
-            <!-- ⚠️ IN ORDER OF WHAT EACH ASKS OF YOU: quotes (above), then firms
-                 you're waiting on, then suggestions you could send to, then
-                 declines — closed, kept as a record. A decline used to sit
-                 second, above rows you could still act on. -->
-            <template v-for="part in tail" :key="part.key">
-            <!-- Not quoted yet: the same partner cell, and the status where the
-                 quote goes, in the lead list's dot-and-word style. The actions
-                 follow a quoted row's order — Message, Restore where Hire would be,
-                 More — with no empty slot where there's nothing to hire, so on
-                 these rows Message sits one button further right. -->
-            <ListRow
+            <template #aside>
+              <span class="flex flex-col items-end gap-0.5">
+                <span class="inline-flex items-center gap-2 text-base text-ink-gray-7">
+                  <StageDot :color="CLOSED_DOT[r.kind]" />
+                  {{ CLOSED_REASON[r.kind] }}<template v-if="r.declinedOn"> · {{ r.declinedOn }}</template>
+                </span>
+                <!-- A declined hire gives the partner's reason in place of the
+                     price: their words, in quotes, on one line. It opens the
+                     conversation at the decline, as a quote's note opens it
+                     at the quote, where the whole reason and its date are. -->
+                <button
+                  v-if="r.reason"
+                  type="button"
+                  class="max-w-56 truncate rounded-3 text-sm text-ink-gray-6 underline-offset-2 hover:text-ink-gray-8 hover:underline focus-visible:focus-ring"
+                  @click="emit('message', { partnerId: r.partnerId, focus: r.lineId })"
+                >“{{ r.reason }}”</button>
+                <span v-else-if="r.price" class="text-sm tabular-nums text-ink-gray-6">{{ r.price }}</span>
+              </span>
+            </template>
+          </PartnerCard>
+        </div>
+
+        <div v-else class="space-y-4">
+          <PartnerCard
+            v-for="row in visible"
+            :key="row.partnerId"
+            :data-partner="row.partnerId"
+            :partner="row.partner"
+            :active="activeId === row.partnerId"
+            :weeks="row.weeks"
+            :note="row.note"
+            :actions="quoteActions(row)"
+          >
+            <!-- ⚠️ THE REQUESTED QUOTE'S BAND: a blue strip across the card's
+                 top says what sets it apart, and when the request lapses.
+                 The other cards keep their full weight; the corner keeps
+                 price over weeks, like theirs. -->
+            <template v-if="requested(row)" #band>
+              <div class="flex items-center justify-between gap-3 bg-surface-blue-1 py-2 pl-4 pr-5">
+                <span class="inline-flex items-center gap-2 text-base font-medium text-ink-gray-7">
+                  <StageDot color="bg-surface-blue-7" />Hire requested
+                </span>
+                <span class="text-sm tabular-nums text-ink-gray-6">{{ hireDaysLeft }} {{ hireDaysLeft === 1 ? 'day' : 'days' }} left</span>
+              </div>
+            </template>
+            <template #badges>
+              <!-- In Closed, which no it was. -->
+              <Badge v-if="isHidden(row.partnerId)" theme="gray" label="Hidden" />
+              <Badge v-else-if="row.state === 'not-interested'" theme="gray" label="Not interested" />
+            </template>
+            <template #aside>
+              <!-- ⚠️ A QUOTE FROM BEFORE THE REQUIREMENTS CHANGED gets a history
+                   icon before its price, named by the tooltip — once per
+                   quote, not a badge on every row. -->
+              <span class="inline-flex items-center gap-1.5">
+                <Tooltip v-if="row.stale" text="Quoted before your requirements changed">
+                  <span tabindex="0" class="lucide-history size-4 shrink-0 rounded-3 text-ink-gray-5 focus-visible:focus-ring" aria-label="Quoted before your requirements changed" />
+                </Tooltip>
+                <span class="text-lg font-semibold tabular-nums text-ink-gray-7">{{ row.price }}</span>
+              </span>
+            </template>
+          </PartnerCard>
+
+          <template v-for="part in tail" :key="part.key">
+            <!-- Not quoted yet: the status where the quote goes. -->
+            <PartnerCard
               v-for="row in part.key === 'suggested' ? [] : part.rows"
               :key="row.partnerId"
               :data-partner="row.partnerId"
-              class="!items-start pt-4"
+              :partner="row.partner"
+              :active="activeId === row.partnerId"
+              :actions="otherActions(row)"
             >
-              <ListCell class="!items-start gap-3">
-                <Avatar
-                  :image="logoFor(row.partnerId)"
-                  :label="row.partner.name"
-                  size="2xl"
-                  shape="square"
-                  class="fc-logo-avatar shrink-0"
-                />
-                <div class="min-w-0">
-                  <span class="flex items-center gap-2">
-                    <RouterLink
-                      :to="{ name: 'partner', params: { id: row.partnerId } }"
-                      class="truncate text-base text-ink-gray-8 hover:underline"
-                    >
-                      {{ row.partner.name }}
-                    </RouterLink>
-                    <TierIcon :tier="row.partner.tier" />
-                  </span>
-                  <span class="mt-1 flex min-w-0 items-center gap-1 text-sm text-ink-gray-6">
-                    <span class="truncate">{{ cityOf(row.partner) }}</span>
-                    <template v-if="narrow">
-                      <span aria-hidden="true">·</span>
-                      <StageDot :color="STATUS[row.status].dot" />
-                      <span class="truncate">{{ STATUS[row.status].label }}</span>
-                    </template>
-                  </span>
-                </div>
-              </ListCell>
-              <ListCell v-if="!narrow" class="!items-start gap-2">
-                <StageDot class="mt-0.5" :color="STATUS[row.status].dot" />
-                <span class="text-base text-ink-gray-7">{{ STATUS[row.status].label }}</span>
-              </ListCell>
-              <ListCell class="-mt-1 !items-start justify-end gap-1.5">
-                <Button
-                  v-if="!narrow"
-                  variant="ghost"
-                  :aria-label="`Message ${row.partner.name}`"
-                  tooltip="Message"
-                  :route="{ name: 'messages', query: { thread: row.partnerId } }"
-                >
-                  <template #icon><IconMessage class="size-4" /></template>
-                </Button>
-                <Button v-if="isHidden(row.partnerId)" label="Restore" @click="unhide(row)" />
-                <Dropdown v-if="moreForOther(row).length" :options="moreForOther(row)" align="end">
-                  <Button variant="ghost" :aria-label="`More for ${row.partner.name}`">
-                    <template #icon><IconMore class="size-4" /></template>
-                  </Button>
-                </Dropdown>
-              </ListCell>
-            </ListRow>
-            <!-- Not sent yet: the partner cell with what it misses, if
-                 anything, and Send where Hire goes once they quote. Hidden
-                 suggestions render the same, with Restore. -->
-            <ListRow
+              <template v-if="isHidden(row.partnerId)" #badges>
+                <Badge theme="gray" label="Hidden" />
+              </template>
+              <template #aside>
+                <span class="inline-flex items-center gap-2 text-base text-ink-gray-7">
+                  <StageDot :color="STATUS[row.status].dot" />
+                  {{ STATUS[row.status].label }}
+                </span>
+              </template>
+            </PartnerCard>
+            <!-- Not sent yet: what it misses, if anything, and Send where Hire
+                 goes once they quote. -->
+            <PartnerCard
               v-for="row in part.key === 'suggested' ? part.rows : []"
               :key="row.partnerId"
               :data-partner="row.partnerId"
-              class="!items-start pt-4"
+              :partner="row.partner"
+              :active="activeId === row.partnerId"
+              :actions="suggestedActions(row)"
             >
-              <ListCell class="!items-start gap-3">
-                <Avatar
-                  :image="logoFor(row.partnerId)"
-                  :label="row.partner.name"
-                  size="2xl"
-                  shape="square"
-                  class="fc-logo-avatar shrink-0"
-                />
-                <div class="min-w-0">
-                  <span class="flex items-center gap-2">
-                    <RouterLink
-                      :to="{ name: 'partner', params: { id: row.partnerId } }"
-                      class="truncate text-base text-ink-gray-8 hover:underline"
-                    >
-                      {{ row.partner.name }}
-                    </RouterLink>
-                    <TierIcon :tier="row.partner.tier" />
-                  </span>
-                  <span class="mt-1 flex min-w-0 items-center gap-1 text-sm text-ink-gray-6">
-                    <span class="truncate">{{ cityOf(row.partner) }}<template v-if="row.note && !sharedNote"> · {{ row.note }}</template></span>
-                    <template v-if="narrow">
-                      <span aria-hidden="true">·</span>
-                      <span class="truncate">{{ row.hidden ? 'Hidden' : 'Suggested' }}</span>
-                    </template>
-                  </span>
-                </div>
-              </ListCell>
-              <!-- ⚠️ "SUGGESTED", NOT "NOT SENT", AND A HOLLOW RING. "Not sent"
-                   named an action that hadn't happened, so every suggestion
-                   read as a task left undone; sending is optional. A filled
-                   dot marks a step in the process; the ring, in the same 8px
-                   and 16px box as `StageDot`, reads as not started — the same
-                   family, lighter than the statuses that need you. -->
-              <ListCell v-if="!narrow" class="!items-start gap-2">
-                <span class="mt-0.5 grid size-4 shrink-0 place-items-center" aria-hidden="true">
-                  <span class="size-2 rounded-full border border-outline-gray-4" />
+              <template v-if="row.note && !sharedNote" #meta>
+                <span class="inline-flex items-center gap-1.5 text-sm text-ink-gray-6">
+                  <span class="lucide-circle-alert size-4 shrink-0" aria-hidden="true" />
+                  {{ row.note }}
                 </span>
-                <span class="text-base text-ink-gray-6">{{ row.hidden ? 'Hidden' : 'Suggested' }}</span>
-              </ListCell>
-              <!-- Send, then More — the order a quoted row uses for Hire. The
-                   message icon says where Send lands: a conversation. -->
-              <ListCell class="-mt-1 !items-start justify-end gap-1.5">
-                <Button v-if="row.hidden" label="Restore" @click="unhide(row)" />
-                <template v-else>
-                  <Button label="Send" icon-left="lucide-message-square" @click="send(row)" />
-                  <Dropdown
-                    :options="[{ label: 'Hide', icon: 'lucide-eye-off', onClick: () => hide(row) }]"
-                    align="end"
-                  >
-                    <Button variant="ghost" :aria-label="`More for ${row.partner.name}`">
-                      <template #icon><IconMore class="size-4" /></template>
-                    </Button>
-                  </Dropdown>
-                </template>
-              </ListCell>
-            </ListRow>
-            </template>
-          </List>
-        </ScrollArea>
+              </template>
+              <!-- Hidden, in Closed: a badge by the name, like every closed card. -->
+              <template v-if="row.hidden" #badges>
+                <Badge theme="gray" label="Hidden" />
+              </template>
+              <!-- ⚠️ A HOLLOW RING for Suggested: not started, lighter than
+                   the statuses that need you. -->
+              <template v-if="!row.hidden" #aside>
+                <span class="inline-flex items-center gap-2 text-base text-ink-gray-6">
+                  <span class="grid size-4 shrink-0 place-items-center" aria-hidden="true">
+                    <span class="size-2 rounded-full border border-outline-gray-4" />
+                  </span>
+                  Suggested
+                </span>
+              </template>
+            </PartnerCard>
+          </template>
+        </div>
       </div>
     </template>
 
@@ -795,7 +720,7 @@ const EMPTY = {
       :partner-name="askingName"
       @update:open="!$event && (asking = null)"
       @update-brief="store.updateDraftBrief(project.id, $event)"
-      @send="queue(asking); asking = null"
+      @send="emit('message', { partnerId: asking.partnerId }); asking = null"
     />
   </section>
 </template>

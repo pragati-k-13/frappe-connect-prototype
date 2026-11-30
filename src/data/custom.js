@@ -17,7 +17,7 @@
 import { PARTNERS, citiesOf } from './partners'
 import { takingWork } from './takingWork'
 import { marketFor } from './packs'
-import { GEO_CHOICES, GROUP_OF_SEGMENT, INDUSTRIES, REGION_OF, REGIONS } from './quiz'
+import { GROUP_OF_SEGMENT, INDUSTRIES, REGION_OF, REGIONS } from './quiz'
 
 // ── Budget ──────────────────────────────────────────────────────────────────
 // ⚠️ EVERY FIGURE HERE IS INVENTED. Frappe publishes no guidance on what a
@@ -75,13 +75,18 @@ export const TIMELINES = [
   // they could begin; a go-live date is what the business is actually held to,
   // and what a partner has to plan the work back from.
   { value: 'now', label: 'As soon as possible' },
-  { value: 'quarter', label: 'Live within three months' },
-  { value: 'half', label: 'Live within six months' },
+  { value: 'quarter', label: 'Live in 3 months' },
+  { value: 'half', label: 'Live in 6 months' },
   { value: 'none', label: 'No fixed deadline' },
 ]
 
 export const timelineLabel = (value) =>
   TIMELINES.find((t) => t.value === value)?.label ?? 'No fixed deadline'
+
+// ⚠️ ONE WORDING. The header pill, its menu, the requirements dialog, the
+// editor and the partner's Lead page all read these labels. (They were
+// "Live within three months" in some places, "Live in 3 months" in others and
+// "Within three months" in the editor.)
 
 export const TIERS = [
   { value: 'gold', label: 'Gold' },
@@ -135,6 +140,12 @@ const anywhere = (brief) => Boolean(brief?.geoAsked) && !geoPicked(brief)
 const inGeo = (p, brief) =>
   brief.regions.includes(p.region) || p.countries.some((c) => brief.countries.includes(c))
 
+// The picked regions and countries as names, regions first: "Asia Pacific",
+// "United Arab Emirates". Any country, not only the contact flow's India chip,
+// since the project header picks from every country the directory lists.
+const geoLabelsOf = (geo) =>
+  geo ? [...REGIONS.filter((r) => geo.regions.includes(r.value)).map((r) => r.label), ...geo.countries] : []
+
 // ── The criteria, as sentences ──────────────────────────────────────────────
 // ⚠️ ONE BUILDER, TWO READERS, AND THEY ARE ON OPPOSITE SIDES. The
 // recommendation card shows these to the business before it sends, and the
@@ -150,11 +161,7 @@ export const criteriaLines = (company, brief) => {
   const group = INDUSTRIES.find((i) => i.value === GROUP_OF_SEGMENT[company?.segments?.[0]])
   const cities = brief?.cities ?? []
   const geo = geoPicked(brief)
-  const geoLabels = geo
-    ? GEO_CHOICES.filter((c) =>
-        c.country ? geo.countries.includes(c.country) : geo.regions.includes(c.region),
-      ).map((c) => c.label)
-    : []
+  const geoLabels = geoLabelsOf(geo)
   const tiers = brief?.tiers ?? []
   const tierLabels = TIERS.filter((t) => tiers.includes(t.value)).map((t) => t.label)
   return [
@@ -190,11 +197,7 @@ export const criteriaSentence = (company, brief) => {
   const cities = brief?.cities ?? []
   const tiers = TIERS.filter((t) => (brief?.tiers ?? []).includes(t.value)).map((t) => t.label)
   const geo = geoPicked(brief)
-  const geoLabels = geo
-    ? GEO_CHOICES.filter((c) =>
-        c.country ? geo.countries.includes(c.country) : geo.regions.includes(c.region),
-      ).map((c) => c.label)
-    : []
+  const geoLabels = geoLabelsOf(geo)
   const where = cities.length
     ? `based in ${listOf(cities)}`
     : geoLabels.length
@@ -207,29 +210,43 @@ export const criteriaSentence = (company, brief) => {
   return `A partner ${where} who ${what}. ${tier}.`
 }
 
+// Where the partners should be, short: "in India", "in India or Africa",
+// "anywhere", "anywhere in Asia" (no pick: near the business). The project
+// header's region pill and `criteriaShort` both read it. The pill passes
+// `tight`: "in Asia" for the default, and a count past one pick ("in 3
+// regions", "in 2 cities"), the way the apps pill says "3 apps". A list grows
+// with every pick; a pill can't. The picker itself shows which.
+export const partnerWhere = (company, brief, { tight = false } = {}) => {
+  const region = REGIONS.find((r) => r.value === REGION_OF[company?.country])
+  const cities = brief?.cities ?? []
+  const geo = geoPicked(brief)
+  const geoLabels = geoLabelsOf(geo)
+  const some = (items, noun) => (tight && items.length > 1 ? `in ${items.length} ${noun}` : `in ${orOf(items)}`)
+  // Tight and mixed, the directory's way: the first region, then "+N" for the
+  // rest ("in Asia Pacific +3"), so the region's name isn't lost to a count.
+  const nRegions = geo ? geo.regions.length : 0
+  const mixed = tight && nRegions && geoLabels.length > nRegions
+  return cities.length
+    ? some(cities, 'cities')
+    : mixed
+      ? `in ${geoLabels[0]} +${geoLabels.length - 1}`
+      : geoLabels.length
+        ? some(geoLabels, nRegions ? 'regions' : 'countries')
+      : anywhere(brief)
+        ? 'anywhere'
+        : `${tight ? 'in' : 'anywhere in'} ${region?.label ?? 'your region'}`
+}
+
 // The same criteria, short, for a label-and-value row: "Any tier, anywhere in
 // Asia Pacific", "Gold or Silver, in Pune or Mumbai". The industry is left
 // out — it is the company's own, and the row beside it says so.
 export const criteriaShort = (company, brief) => {
-  const region = REGIONS.find((r) => r.value === REGION_OF[company?.country])
   const tiers = TIERS.filter((t) => (brief?.tiers ?? []).includes(t.value)).map((t) => t.label)
-  const cities = brief?.cities ?? []
-  const geo = geoPicked(brief)
-  const geoLabels = geo
-    ? GEO_CHOICES.filter((c) => (c.country ? geo.countries.includes(c.country) : geo.regions.includes(c.region))).map(
-        (c) => c.label,
-      )
-    : []
-  const or = (items) => (items.length > 1 ? `${items.slice(0, -1).join(', ')} or ${items.at(-1)}` : items[0])
-  const where = cities.length
-    ? `in ${or(cities)}`
-    : geoLabels.length
-      ? `in ${or(geoLabels)}`
-      : anywhere(brief)
-        ? 'anywhere'
-        : `anywhere in ${region?.label ?? 'your region'}`
-  return `${tiers.length ? or(tiers) : 'Any tier'}, ${where}`
+  return `${tiers.length ? orOf(tiers) : 'Any tier'}, ${partnerWhere(company, brief)}`
 }
+
+// "Pune", "Pune or Mumbai", "Pune, Mumbai or Kochi".
+const orOf = (items) => (items.length > 1 ? `${items.slice(0, -1).join(', ')} or ${items.at(-1)}` : (items[0] ?? ''))
 
 // "Pune", "Pune and Mumbai", "Pune, Mumbai and Kochi".
 const listOf = (items) =>

@@ -24,7 +24,7 @@ import { PARTNER_SELF, PRM_LOST_REASONS } from '../data/partnerView'
 import { CRMS, PRM_STAGES } from '../data/partnerAccount'
 import { PROBABILITY } from '../data/records'
 import { firmFor } from '../data/partnership'
-import { appsOfLead, companyName, confirmQuote, crmLabel, hasThread, winLead, isClosed, isCrm, originLabel, matchFor, meFor, sendHireRequest, sendQuote, stageTheme, useLeads, withdrawHireRequest } from '../composables/useLeads'
+import { acceptHireRequest, appsOfLead, companyName, confirmQuote, crmLabel, declineHireRequest, hasThread, winLead, isClosed, isCrm, originLabel, matchFor, meFor, sendQuote, stageTheme, useLeads } from '../composables/useLeads'
 import SendQuoteDialog from '../components/SendQuoteDialog.vue'
 
 // SCREEN — one lead, the same shape as a customer: tabs (Messages,
@@ -92,14 +92,13 @@ const authorOf = (m) => (m.from === 'you' ? (m.by ? nameOf(m.by) : store.partner
 // ── Stage, owner, probability ───────────────────────────────────────────────
 // With a CRM connected, stages come from it and aren't set here.
 const logChange = (field, from, to) => account.log(lead.value.id, { by: meName.value, kind: 'change', field, from, to })
-// Won is in the menu so the rule is visible where you'd look for it: picking
-// it asks the business to confirm the hire, since the hire is where they agree
-// to the terms. The stage turns Won when they do.
+// Won is in the menu so the rule is visible where you'd look for it: on a
+// Connect lead, picking it says Won comes from the business's hire, and
+// changes nothing.
 const stageOptions = PRM_STAGES.map((s) => ({ label: s, value: s }))
 const losing = ref(false)
 const lostReason = ref(PRM_LOST_REASONS[0])
-const askingHire = ref(false)
-const notYet = ref(false)
+const wonByHire = ref(false)
 function renameLead(title) {
   const t = title.trim()
   if (!t || t === lead.value.project) return
@@ -115,13 +114,9 @@ function setStage(stage) {
       toast.success(`${lead.value.company.name} is now a customer`)
       return
     }
-    if (lead.value.hireRequest) return
-    if (lead.value.company) askingHire.value = true
-    else notYet.value = true
+    wonByHire.value = true
     return
   }
-  // Closing a lead takes back a hire request that's still out.
-  if (['Lost', 'Junk', 'Closed'].includes(stage)) withdrawHireRequest(lead.value, account, meName.value)
   // Lost always asks why, from the PRM portal's list.
   if (stage === 'Lost') {
     lostReason.value = PRM_LOST_REASONS[0]
@@ -133,27 +128,25 @@ function setStage(stage) {
   // Moving a closed lead back to an open stage reopens it.
   lead.value.closed = isClosed(lead.value) ? { stage } : null
 }
-function sendRequest() {
-  sendHireRequest(lead.value, account, meName.value)
-  askingHire.value = false
-  toast.success(`Sent to ${lead.value.company.name}`)
+// ── Answering the business's hire request ──────────────────────────────────
+// Accept confirms first: it commits the firm and makes a customer. Decline
+// needs a reason, which the business sees (as on staging).
+const hireCard = ref(null)
+const accepting = ref(false)
+const declining = ref(false)
+const declineReason = ref('')
+const declineTried = ref(false)
+function acceptHire() {
+  acceptHireRequest(lead.value, account, meName.value)
+  accepting.value = false
 }
-function withdraw() {
-  const l = lead.value
-  const request = l.hireRequest
-  withdrawHireRequest(l, account, meName.value)
-  toast.success('Hire request withdrawn', {
-    action: {
-      label: 'Undo',
-      onClick: () => {
-        l.messages = l.messages.filter((m) => m.kind !== 'hire-withdrawn' || m.at < request.at)
-        l.hireRequest = request
-      },
-    },
-  })
+function declineHire() {
+  declineTried.value = true
+  if (!declineReason.value.trim()) return
+  declineHireRequest(lead.value, account, meName.value, declineReason.value.trim())
+  declining.value = false
 }
 function confirmLost() {
-  withdrawHireRequest(lead.value, account, meName.value)
   logChange('Stage', lead.value.stage, 'Lost')
   lead.value.stage = 'Lost'
   lead.value.closed = { stage: 'Lost', reason: lostReason.value }
@@ -413,6 +406,8 @@ const reasonOptions = PRM_LOST_REASONS.map((r) => ({ label: r, value: r }))
               @read-brief="readBrief"
               @confirm-quote="keepQuote"
               @new-quote="quoting = true"
+              @accept-hire="hireCard = $event; accepting = true"
+              @decline-hire="hireCard = $event; declineReason = ''; declineTried = false; declining = true"
             />
 
             <!-- ── Follow-ups: calls, demos, emails and meetings held
@@ -555,14 +550,6 @@ const reasonOptions = PRM_LOST_REASONS.map((r) => ({ label: r, value: r }))
               <PanelField v-if="crm" label="CRM">
                 <PanelLink :label="crmLabel(account)" :href="crm.url" />
               </PanelField>
-              <template v-if="lead.hireRequest">
-                <PanelField label="Hire request">
-                  <div class="px-2">
-                    <p>Waiting for {{ lead.company.name }}</p>
-                    <Button v-if="canAct" class="mb-1 mt-1.5" label="Withdraw" @click="withdraw" />
-                  </div>
-                </PanelField>
-              </template>
               <PanelField v-if="linkedCustomer" label="Customer">
                 <PanelLink :label="linkedCustomer.name" :avatar="linkedCustomer.name" :to="`/connect/customers/${linkedCustomer.id}`" />
               </PanelField>
@@ -619,24 +606,43 @@ const reasonOptions = PRM_LOST_REASONS.map((r) => ({ label: r, value: r }))
     <BriefDetailsDialog v-model:open="briefOpen" :brief="briefDoc" :omit="briefOmit" :previous="briefPrevious" />
     <SendQuoteDialog v-model:open="quoting" :from="lastBid" @send="requote" />
     <Dialog
-      v-if="lead?.company"
-      v-model:open="askingHire"
-      :title="`Ask ${lead.company.name} to confirm the hire?`"
+      v-model:open="accepting"
+      title="Accept the hire"
       size="sm"
       :actions="[
         { label: 'Cancel', onClick: ({ close }) => close() },
-        { label: 'Send request', variant: 'solid', onClick: sendRequest },
+        { label: 'Accept', variant: 'solid', onClick: acceptHire },
       ]"
     >
-      <p class="text-p-base text-ink-gray-7">They agree to the terms in Connect. The lead turns Won when they do.</p>
+      <p class="text-pretty text-p-base text-ink-gray-7">
+        {{ hireCard?.request.project }} for {{ lead?.company?.name }}, at your quote of {{ hireCard?.request.price }} over {{ hireCard?.request.weeks }} weeks.
+        {{ lead?.company?.name }} becomes your customer.
+      </p>
     </Dialog>
     <Dialog
-      v-model:open="notYet"
-      title="Not yet"
+      v-model:open="declining"
+      title="Decline the hire"
+      size="sm"
+      :actions="[
+        { label: 'Cancel', onClick: ({ close }) => close() },
+        { label: 'Decline', variant: 'solid', onClick: declineHire },
+      ]"
+    >
+      <Textarea
+        v-model="declineReason"
+        :label="`Why are you declining? ${lead?.company?.name ?? 'The business'} sees this`"
+        :rows="3"
+        placeholder="At capacity until January"
+        :error="declineTried && !declineReason.trim() ? 'Say why, so they can choose someone else' : undefined"
+      />
+    </Dialog>
+    <Dialog
+      v-model:open="wonByHire"
+      title="Won comes from the hire"
       size="sm"
       :actions="[{ label: 'Close', onClick: ({ close }) => close() }]"
     >
-      <p class="text-p-base text-ink-gray-7">They need to shortlist you before they can hire you.</p>
+      <p class="text-p-base text-ink-gray-7">The lead turns Won when {{ lead?.company?.name ?? 'the business' }} hires you in Connect.</p>
     </Dialog>
     <Dialog
       v-model:open="losing"

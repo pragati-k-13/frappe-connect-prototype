@@ -36,7 +36,7 @@ const terms = computed(() => [
       <!-- ⚠️ `<details>`, not a hand-rolled toggle: this version of frappe-ui
            ships no accordion, and the native element brings the open state, the
            keyboard behaviour and the semantics for free. Same device as
-           `PackScope` and `ProjectAbout`. -->
+           `PackScope`. -->
       <details v-for="t in terms" :key="t.key" class="group">
         <summary
           class="flex cursor-pointer list-none items-center gap-2 py-2 text-p-base font-medium text-ink-gray-7 [&::-webkit-details-marker]:hidden"

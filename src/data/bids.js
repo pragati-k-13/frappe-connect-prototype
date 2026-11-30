@@ -43,16 +43,21 @@ const TIER_WEEKS = { gold: 0, silver: 2, bronze: 3 }
 // brief, because a reply that repeats your own requirements back at you is the
 // reply everyone ignores.
 //
-// ⚠️ FIVE, not three, and the count is the fix for a real defect: with three
-// notes over a handful of partners the same paragraph appeared on two cards
-// stacked directly on top of each other, which reads as a rendering bug rather
-// than as two firms who happen to work the same way.
+// ⚠️ EIGHT, and the count is the fix for a real defect: with fewer, the same
+// note appeared on several of the demo project's eight quotes, which reads as a
+// rendering bug rather than as firms who happen to work the same way. Eight
+// gives seven different notes there.
+//
+// ⚠️ THE FIRST SENTENCE STANDS ALONE: soft cards show only that.
 const NOTES = [
   'We would start with a two-day process workshop before quoting the build properly. The figure here assumes what you described is close to what we find.',
   'We have run three implementations of roughly this shape in your industry. Happy to put you in touch with one of them before you decide anything.',
   'This covers configuration, data migration and training. Integrations are quoted separately once we know which systems have to talk to each other.',
   'We would phase this: the core modules live first, then the parts that need integration work. The figure is for both phases.',
   'Our team works on site for the first fortnight and remotely after that. The quote assumes your team can give us two people half-time.',
+  'A project champion on your side for two days a week is all we need from you. Everything else runs through a weekly call.',
+  'We train your team on their own data, not a demo company, so the first week feels familiar. Training is in the figure.',
+  'The figure includes three months of support after launch. After that, support is a monthly retainer you can stop anytime.',
 ]
 
 const money = (amount, p) =>

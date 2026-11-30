@@ -4,8 +4,13 @@ import { Avatar, Button, Checkbox, Dialog, Textarea } from 'frappe-ui'
 import TierIcon from './TierIcon.vue'
 import { cityOf } from '../data/partners'
 import { logoFor } from '../data/logos'
+import { HIRE_REQUEST_DAYS } from '../stores/connect'
 
-// Hiring a partner: the terms, then the commitment, then one question.
+// Hiring a partner: the terms, then the request, then one question.
+//
+// ⚠️ A REQUEST, AS ON STAGING. Hire agrees the terms and sends the partner a
+// hire request; they accept or decline within HIRE_REQUEST_DAYS. "Why them"
+// is still asked here, at the decision, not days later when they accept.
 //
 // ⚠️ THE TERMS ARE NOT A TASK AND NEVER SHOULD HAVE BEEN. They were a row in
 // the "Choosing a partner" checklist, which put them AFTER the hire — you
@@ -42,12 +47,12 @@ const props = defineProps({
   partner: { type: Object, default: null },
   // The quote being accepted, `{ price, weeks }`, when there is one.
   bid: { type: Object, default: null },
-  // Opened from the partner's hire request: the footer answers it, Decline
-  // request beside Hire, and the × closes without deciding.
-  fromRequest: { type: Boolean, default: false },
+  // The partner accepted: the same moment as "Hire request sent", as a
+  // celebration, with nothing to answer. The "why" was asked at the request.
+  celebrate: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['update:open', 'hire', 'why', 'decline'])
+const emit = defineEmits(['update:open', 'hire', 'why'])
 
 // ⚠️ FOUR OPTIONS AND A NOTE. It is the second of the two feedback
 // moments in a project's life — the other is the rating at go-live — and what
@@ -78,10 +83,12 @@ const terms = computed(() => [
     icon: 'lucide-building-2',
     text: `${name.value} gets your company name and contact details`,
   },
+  // Last: the request's one condition, it lapses unanswered.
+  { icon: 'lucide-clock', text: `${name.value} has ${HIRE_REQUEST_DAYS} days to accept the request, or it lapses` },
 ].filter(Boolean))
 
 const agreed = ref(false)
-const step = ref('terms')
+const step = ref(props.celebrate ? 'hired' : 'terms')
 // Hire stays enabled: a disabled button can't say why. Pressing it without
 // agreeing says so under the checkbox instead.
 const needsAgreement = ref(false)
@@ -107,7 +114,7 @@ watch(
   (isOpen) => {
     if (isOpen) {
       agreed.value = false
-      step.value = 'terms'
+      step.value = props.celebrate ? 'hired' : 'terms'
       needsAgreement.value = false
       reasons.value = []
       note.value = ''
@@ -154,7 +161,8 @@ const send = () => {
        under the logo, and a title above it would say the same thing. -->
   <Dialog
     :model-value="open"
-    :title="step === 'terms' ? 'Confirm the hire' : ''"
+    :title="step === 'terms' ? 'Send a hire request' : ''"
+    :size="celebrate ? 'sm' : undefined"
     @update:model-value="emit('update:open', $event)"
   >
     <!-- ⚠️ The DEFAULT slot, not `#body-content`: this version of frappe-ui's
@@ -204,7 +212,7 @@ const send = () => {
           <Checkbox v-model="agreed" size="md" :aria-invalid="needsAgreement || undefined">
             <template #label>
               <span v-if="needsAgreement" class="text-base font-medium text-ink-red-7" role="alert">
-                Agree to the terms to hire
+                Agree to the terms to send it
               </span>
               <span v-else class="text-base font-medium text-ink-gray-8">I agree to these terms</span>
             </template>
@@ -222,7 +230,9 @@ const send = () => {
              the height the terms left (`flex-1`), centred in it, so the space
              falls above and below the confirmation rather than under the
              chips — and gives way when Other opens its field. -->
-        <div class="flex flex-1 flex-col items-center justify-center pb-6 pt-2 text-center">
+        <!-- Celebrating, nothing follows the confirmation, so its space moves
+             above it: about 44px over the logo, 48px under the text to Done. -->
+        <div class="flex flex-1 flex-col items-center justify-center text-center" :class="step === 'hired' ? 'pb-2 pt-6' : 'pb-6 pt-2'">
           <Avatar
             v-if="partner"
             :image="logoFor(partner.id)"
@@ -231,11 +241,20 @@ const send = () => {
             shape="square"
             class="fc-logo-avatar"
           />
-          <!-- Success copy: the action, then its result. The one exclamation
-               mark in the product is here — hiring is its biggest step. -->
-          <h3 class="mt-3 text-xl font-semibold text-ink-gray-8">You’ve hired {{ name }}!</h3>
-          <p class="mt-2 text-base text-ink-gray-6">Your project is officially underway</p>
+          <!-- Success copy: the action, then what happens next. Sent, nobody
+               is hired yet, so no exclamation mark; accepted is the one
+               exclamation mark in the product: hiring is its biggest step. -->
+          <template v-if="step === 'hired'">
+            <h3 class="mt-3 text-xl font-semibold text-ink-gray-8">You’ve hired {{ name }}!</h3>
+            <p class="mt-2 text-base text-ink-gray-6">Your project is officially underway</p>
+          </template>
+          <template v-else>
+            <h3 class="mt-3 text-xl font-semibold text-ink-gray-8">Hire request sent</h3>
+            <p class="mt-2 text-base text-ink-gray-6">You’ll get a notification when {{ name }} answers</p>
+          </template>
         </div>
+
+        <template v-if="step === 'why'">
 
         <p class="text-base font-medium text-ink-gray-8">What made you choose them?</p>
         <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="Reasons">
@@ -270,6 +289,7 @@ const send = () => {
             aria-label="What else helped you decide?"
           />
         </div>
+        </template>
       </div>
     </template>
 
@@ -278,18 +298,13 @@ const send = () => {
     <template #actions>
       <div class="flex flex-col gap-2">
         <template v-if="step === 'terms'">
-          <Button variant="solid" class="w-full" label="Hire" @click="hire" />
-          <Button
-            v-if="fromRequest"
-            class="w-full"
-            label="Decline request"
-            @click="emit('decline'); emit('update:open', false)"
-          />
-          <Button v-else class="w-full" label="Cancel" @click="emit('update:open', false)" />
+          <Button variant="solid" class="w-full" label="Send hire request" @click="hire" />
+          <Button class="w-full" label="Cancel" @click="emit('update:open', false)" />
         </template>
         <!-- "Done", not "Send": one step after a hire, "Send" read as a message
              to the partner. It keeps whatever was picked, for Frappe only;
              picking nothing and pressing it is the skip. -->
+        <Button v-else-if="step === 'hired'" variant="solid" class="w-full" label="Done" @click="emit('update:open', false)" />
         <Button v-else variant="solid" class="w-full" label="Done" @click="send" />
       </div>
     </template>

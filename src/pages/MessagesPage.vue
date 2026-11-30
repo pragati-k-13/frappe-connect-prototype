@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Avatar, Badge, Button, Dropdown, ScrollArea, TabButtons, toast } from 'frappe-ui'
+import { Avatar, Badge, Button, Dialog, Dropdown, ScrollArea, TabButtons, toast } from 'frappe-ui'
 // ⚠️ `frappe-ui/editor`, not the `TextEditor` parked in `frappe-ui/experimental`.
 // That one is the v0 family, kept only as an interim import path while apps
 // migrate off it ("Moved out of root (#974)"); this is the replacement, and it
@@ -17,7 +17,7 @@ import IconCalendar from '~icons/lucide/calendar'
 import IconEmoji from '~icons/lucide/smile-plus'
 import IconMore from '~icons/lucide/ellipsis'
 import IconExternal from '~icons/lucide/external-link'
-import IconSend from '~icons/lucide/send-horizontal'
+import IconSend from '~icons/lucide/send'
 import IconChevronDown from '~icons/lucide/chevron-down'
 import IconCheck from '~icons/lucide/circle-check'
 import IconBan from '~icons/lucide/ban'
@@ -30,7 +30,8 @@ import DescriptionText from '../components/DescriptionText.vue'
 import { PARTNERS, implementerFor, isFrappe } from '../data/partners'
 import { logoFor } from '../data/logos'
 import { STATUS_LABELS, changeLine, isActive, isUpdate, lastAt, quoteStanding, threadStatus } from '../data/messages'
-import { useConnectStore } from '../stores/connect'
+import { HIRE_REQUEST_DAYS, useConnectStore } from '../stores/connect'
+import { askCancelHire } from '../lib/cancelHire'
 import NotInterestedDialog from '../components/NotInterestedDialog.vue'
 import { reasonsLine } from '../data/notInterested'
 import { INTEREST_STEP } from '../data/features'
@@ -228,10 +229,13 @@ const preview = (thread) => {
                 // about is the part that tells them apart.
                 m.brief.project
               : asText(m.body)
+  if (m.deleted) return 'You deleted a message'
   if (m.kind === 'company') return `${companyName.value} · shared`
   if (m.kind === 'not-interested') return 'You: not taking this forward'
+  if (m.kind === 'restored') return 'You: taking this forward again'
+  if (m.kind === 'hire-request') return `You: hire request for ${m.request.project}`
+  if (HIRE_LINE[m.kind]) return HIRE_LINE[m.kind](m, thread.partner?.name ?? '')
   if (m.kind === 'confirmed') return 'Confirmed their quote'
-  if (m.kind === 'hire-declined') return 'You declined the hire request'
   return m.from === 'you' ? `You: ${body}` : body
 }
 
@@ -479,6 +483,26 @@ const react = () =>
     description: 'Nothing stores a reaction, and no one is on the other end to see it.',
   })
 
+// Delete: your own text messages, confirmed because it can't be undone.
+const deleting = ref(null)
+const messageMenu = (m) => [
+  { label: 'Delete message', icon: 'lucide-trash-2', theme: 'red', onClick: () => (deleting.value = m) },
+]
+const confirmDelete = () => {
+  if (open.value && deleting.value) store.deleteMessage(open.value.id, deleting.value.id)
+  deleting.value = null
+}
+
+// A hire request's endings, as lines, and its card's status.
+const HIRE_LINE = {
+  'hire-accepted': (m, firm) => `${firm} accepted the hire for ${m.project}`,
+  'hire-declined': (m, firm) => `${firm} declined the hire for ${m.project}: “${m.reason}”`,
+  'hire-cancelled': (m) => `You cancelled the hire request for ${m.project}`,
+  'hire-expired': (m, firm) => `${firm} didn’t answer in ${HIRE_REQUEST_DAYS} days, so the hire request was withdrawn`,
+}
+// While it waits: how it ended is said once, by the line under it.
+const hireStatus = () => `Waiting for ${open.value.partner.name} to accept your hire request`
+
 const messageActions = () =>
   toast.info('Message actions are not built yet', {
     id: 'message-actions',
@@ -525,8 +549,9 @@ const send = () => {
   // `isEmpty` comes from the editor rather than from the string: an empty
   // ProseMirror document is `<p></p>`, which is not an empty string.
   if (composer.value?.isEmpty || !open.value) return
-  store.sendMessage(open.value.id, draft.value)
+  store.sendMessage(open.value.id, draft.value, replyTo.value?.id ?? null)
   draft.value = ''
+  replyTo.value = null
   // ⚠️ Replying revives a thread: it was last spoken in two months ago, and now
   // it was spoken in today, so it belongs in Active. Without this the list drops
   // it out of the tab you are looking at the moment you send.
@@ -535,6 +560,45 @@ const send = () => {
 }
 
 watch(open, toBottom)
+
+// ── Replying to a quote ─────────────────────────────────────────────────────
+// The project page's note opens the thread with `?reply=quote`: the thread
+// scrolls to that partner's latest quote, marks it for a moment, and starts a
+// reply to it. Message on the same card opens the thread as it is.
+const replyTo = ref(null)
+const flashed = ref(null)
+const feedViewport = () => feed.value?.$el?.querySelector('[data-reka-scroll-area-viewport]') ?? null
+const scrollToMessage = (id) => {
+  const vp = feedViewport()
+  const el = vp?.querySelector(`[data-message="${id}"]`)
+  if (!vp || !el) return
+  vp.scrollTop += el.getBoundingClientRect().top - vp.getBoundingClientRect().top - vp.clientHeight / 3
+  flashed.value = id
+  setTimeout(() => flashed.value === id && (flashed.value = null), 1600)
+}
+const quotedOf = (id) => open.value?.messages.find((m) => m.id === id) ?? null
+watch(
+  () => [route.query.reply, open.value?.id],
+  ([reply]) => {
+    if (reply !== 'quote' || !open.value) return
+    const quote = [...open.value.messages].reverse().find((m) => m.kind === 'bid')
+    const { reply: _, ...rest } = route.query
+    router.replace({ query: rest })
+    if (!quote) return
+    replyTo.value = quote
+    // Focus first, before the first paint: focusing grows the composer by its
+    // toolbar row, and doing it after paint made the chip and the composer
+    // jump. Then scroll, once the composer's height has settled (and after
+    // `toBottom`, which runs on the same change).
+    nextTick(() => {
+      composer.value?.editor?.commands?.focus?.()
+      requestAnimationFrame(() => requestAnimationFrame(() => scrollToMessage(quote.id)))
+    })
+  },
+  { immediate: true },
+)
+// Another thread drops a reply that was started in this one.
+watch(() => open.value?.id, (id, was) => was && id !== was && (replyTo.value = null))
 
 // A partner's conversations are Leads now, with pages of their own.
 watch(
@@ -813,8 +877,12 @@ watch(
             <p v-else-if="m.kind === 'not-interested'" class="mt-6 text-pretty text-center text-p-sm text-ink-gray-5">
               You're not taking this forward<template v-if="reasonsLine(m.reasons)"> · {{ reasonsLine(m.reasons) }}</template> · {{ time(m.at) }}
             </p>
-            <p v-else-if="m.kind === 'hire-declined'" class="mt-6 text-center text-p-sm text-ink-gray-5">
-              You declined <span class="text-ink-gray-7">{{ open.partner.name }}</span>’s hire request · {{ time(m.at) }}
+            <p v-else-if="m.kind === 'restored'" class="mt-6 text-center text-p-sm text-ink-gray-5">
+              You're taking this forward again · {{ time(m.at) }}
+            </p>
+            <!-- How a hire request ended. See `sendHireRequest`. -->
+            <p v-else-if="HIRE_LINE[m.kind]" class="mt-6 text-pretty text-center text-p-sm text-ink-gray-5">
+              {{ HIRE_LINE[m.kind](m, open.partner.name) }} · {{ time(m.at) }}
             </p>
             <template v-else-if="m.kind === 'company'">
               <p v-if="open.broadcast" class="mt-6 text-center text-p-sm text-ink-gray-5">
@@ -828,7 +896,11 @@ watch(
                 · shared {{ time(m.at) }}
               </p>
             </template>
-            <div v-else class="group/msg mt-5 flex items-start gap-3">
+            <!-- A deleted message leaves a line where it was. See `deleteMessage`. -->
+            <p v-else-if="m.deleted" class="mt-6 text-center text-p-sm text-ink-gray-5">
+              You deleted a message · {{ time(m.at) }}
+            </p>
+            <div v-else class="group/msg mt-5 flex items-start gap-3" :data-message="m.id">
               <Avatar
                 v-if="m.from === 'you'"
                 :label="store.viewer.name"
@@ -903,11 +975,41 @@ watch(
                    no server and no second author, so there is nothing here that
                    one person can inject into another's screen. A real build
                    sanitises on the way in. -->
+                <!-- A reply to a quote names it, and takes you back to it. -->
+                <button
+                  v-if="m.kind === 'text' && quotedOf(m.replyTo)"
+                  type="button"
+                  class="mt-1 inline-flex items-center gap-1.5 text-p-sm text-ink-gray-5 hover:text-ink-gray-7"
+                  @click="scrollToMessage(m.replyTo)"
+                >
+                  <span class="lucide-reply size-4 shrink-0" aria-hidden="true" />
+                  Replying to the quote · {{ quotedOf(m.replyTo).bid.price }}
+                </button>
                 <div
                   v-if="m.kind === 'text'"
                   class="fc-message mt-1 max-w-xl text-p-base text-ink-gray-8"
                   v-html="m.body"
                 />
+
+                <!-- The hire request you sent, and where it stands. -->
+                <div
+                  v-else-if="m.kind === 'hire-request'"
+                  class="mt-1.5 w-full max-w-sm rounded-5 border border-outline-gray-2 p-3.5"
+                >
+                  <p class="text-p-sm text-ink-gray-6">Hire request</p>
+                  <p class="mt-0.5 text-base font-medium text-ink-gray-8">{{ m.request.project }}</p>
+                  <p class="text-p-sm tabular-nums text-ink-gray-6">{{ m.request.price }} · {{ m.request.weeks }} weeks</p>
+                  <template v-if="m.status === 'waiting'">
+                    <p class="mt-2 text-p-sm text-ink-gray-7">{{ hireStatus(m) }}</p>
+                    <Button
+                      v-if="m.request.projectId"
+                      class="mt-3"
+                      size="sm"
+                      label="Cancel request"
+                      @click="askCancelHire(store, m.request.projectId, open.partner.name)"
+                    />
+                  </template>
+                </div>
 
                 <!-- The booked call. The external mark is the whole point of the
                    control: the invite is in a calendar this app doesn't own. -->
@@ -1048,7 +1150,8 @@ watch(
                      act as approving there. -->
                 <div
                   v-else-if="m.kind === 'bid'"
-                  class="mt-1.5 w-fit max-w-xl rounded-5 p-3.5 shadow-sm"
+                  class="mt-1.5 w-fit max-w-xl rounded-5 p-3.5 shadow-sm transition-shadow duration-500"
+                  :class="flashed === m.id ? 'fc-flash' : ''"
                 >
                   <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
                     <p class="text-p-lg font-semibold tabular-nums text-ink-gray-9">
@@ -1085,12 +1188,18 @@ watch(
                    on the message as a whole, and a message is one line or ten.
                    `mt-0.5` puts them on the meta line, level with the avatar. -->
               <div
-                class="mt-0.5 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/msg:opacity-100"
+                class="mt-0.5 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/msg:opacity-100 has-[[data-state=open]]:opacity-100"
               >
                 <Button variant="ghost" size="sm" aria-label="Add reaction" @click="react">
                   <template #icon><IconEmoji class="size-4" /></template>
                 </Button>
-                <Button variant="ghost" size="sm" aria-label="More actions" @click="messageActions">
+                <!-- Your own messages can be deleted; the rest have no actions decided. -->
+                <Dropdown v-if="m.from === 'you' && m.kind === 'text'" :options="messageMenu(m)" align="end">
+                  <Button variant="ghost" size="sm" aria-label="More actions">
+                    <template #icon><IconMore class="size-4" /></template>
+                  </Button>
+                </Dropdown>
+                <Button v-else variant="ghost" size="sm" aria-label="More actions" @click="messageActions">
                   <template #icon><IconMore class="size-4" /></template>
                 </Button>
               </div>
@@ -1153,6 +1262,17 @@ watch(
         </div>
 
         <div class="shrink-0 px-5 pb-4 pt-1">
+          <!-- The quote this reply answers, until it is sent or dropped. -->
+          <div
+            v-if="replyTo"
+            class="mx-auto mb-2 flex max-w-[640px] items-center gap-1.5 text-p-sm text-ink-gray-6"
+          >
+            <span class="lucide-reply size-4 shrink-0" aria-hidden="true" />
+            <button type="button" class="truncate hover:text-ink-gray-8" @click="scrollToMessage(replyTo.id)">
+              Replying to the quote · {{ replyTo.bid.price }}
+            </button>
+            <Button variant="ghost" size="sm" icon="lucide-x" aria-label="Cancel reply" @click="replyTo = null" />
+          </div>
           <Editor
             ref="composer"
             v-model="draft"
@@ -1189,10 +1309,13 @@ watch(
                      pointer; and held open whenever there is something to send,
                      because Safari does not focus a button on click — with a
                      draft in hand, a blur-driven collapse would pull Send out
-                     from under the pointer between mousedown and mouseup. -->
+                     from under the pointer between mousedown and mouseup.
+                     Also held open while a reply to a quote is started, so
+                     arriving from the project page doesn't open it a frame
+                     late and push the reply chip up. -->
                 <div
                   class="mt-2 items-center gap-2"
-                  :class="isEmpty ? 'hidden group-focus-within:flex' : 'flex'"
+                  :class="isEmpty && !replyTo ? 'hidden group-focus-within:flex' : 'flex'"
                 >
                   <EditorFixedMenu :items="commentToolbar" button-size="sm" />
                   <Button
@@ -1232,12 +1355,25 @@ watch(
       :with-requirements="Boolean(open?.broadcast)"
       @close="details = false"
     />
+    <!-- ⚠️ CONFIRMED, because it can't be undone. -->
+    <Dialog
+      :model-value="Boolean(deleting)"
+      title="Delete this message?"
+      :message="`It's removed for you and ${open?.partner.name ?? 'the partner'}. This can't be undone.`"
+      size="sm"
+      :actions="[
+        { label: 'Cancel', onClick: ({ close }) => close() },
+        { label: 'Delete', variant: 'solid', theme: 'red', onClick: confirmDelete },
+      ]"
+      @update:model-value="!$event && (deleting = null)"
+    />
     <BriefDetailsDialog
       :open="Boolean(briefDetails)"
       :brief="briefDetails"
       :omit="briefOmit"
       :previous="briefPrevious"
       :company-name="briefCompany"
+      show-project
       :editable="canEdit"
       :lock-note="lockNote"
       own

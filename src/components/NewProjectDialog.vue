@@ -6,8 +6,7 @@ import { vAutogrow } from '../lib/autogrow'
 import CompanyQuestions from './CompanyQuestions.vue'
 import { companyPayload, emptyCompanyForm, stepErrors, syncCountries } from '../data/company'
 import { TIMELINES, demoScopeFor, isDemoScope, briefErrors, budgetBandsFor, scopeHint } from '../data/custom'
-import { PROJECT_APPS } from '../data/partners'
-import { projectName } from '../data/project'
+import { projectNameFor } from '../data/project'
 import { useConnectStore } from '../stores/connect'
 
 // Starting a project: its name, when it needs to be live, and the two landing
@@ -189,16 +188,9 @@ const back = () => {
   step.value -= 1
 }
 
-// ⚠️ NO NAME QUESTION. A new project is named from what it is for — the apps
-// and the company — so the first thing asked is what they need, not what to
+// ⚠️ NO NAME QUESTION. A new project is named from the apps it is for — see
+// `projectNameFor` — so the first thing asked is what they need, not what to
 // call it. A draft being edited keeps the name it already has.
-const namedFor = (values, company) => {
-  const labels = values.map((v) => PROJECT_APPS.find((a) => a.value === v)?.label ?? v)
-  const what =
-    labels.length > 1 ? `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}` : labels[0] ?? 'New project'
-  return company ? `${what} for ${company}` : what
-}
-
 const create = () => {
   tried.value = true
   if (Object.keys(errorsFor(current.value)).length) return
@@ -214,9 +206,7 @@ const create = () => {
     )
   }
   emit('create', {
-    name: props.partner
-      ? projectName([], store.company.name || store.viewer.company)
-      : name.value || namedFor(apps.value, store.company.name || store.viewer.company),
+    name: name.value || projectNameFor(apps.value, store.projects.map((p) => p.name)),
     apps: [...apps.value],
     modules: {},
     brief: props.partner

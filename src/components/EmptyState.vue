@@ -9,6 +9,10 @@ defineProps({
   // Framed, for an empty section inside a page with other content (Reviews
   // on a partner's profile): the About card's border and radius, less height.
   boxed: { type: Boolean, default: false },
+  // A dashed slot the height of a card, where a list of cards will go (an
+  // empty tab of quotes): Gameplan's EmptyStateBox. Dashed, so it reads as a
+  // place for cards rather than as an empty card.
+  dashed: { type: Boolean, default: false },
 })
 </script>
 
@@ -18,7 +22,13 @@ defineProps({
        a full-height flex parent so it sits in the middle of the content area. -->
   <div
     class="flex flex-col items-center justify-center text-center"
-    :class="boxed ? 'rounded-5 border border-outline-gray-2 px-4 py-10' : 'py-16'"
+    :class="
+      dashed
+        ? 'rounded-5 border border-dashed border-outline-gray-3 px-4 py-16'
+        : boxed
+          ? 'rounded-5 border border-outline-gray-2 px-4 py-10'
+          : 'py-16'
+    "
   >
     <div class="rounded-full bg-surface-gray-2 p-3 text-ink-gray-5">
       <span :class="icon" class="block size-6" aria-hidden="true" />

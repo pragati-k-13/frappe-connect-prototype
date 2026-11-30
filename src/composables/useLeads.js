@@ -5,6 +5,8 @@ import { beginnerThreads, crmLeads, partnerThreads } from '../data/partnerView'
 import { CRMS } from '../data/partnerAccount'
 import { updateMessage } from '../data/messages'
 import { PROJECT_APPS } from '../data/partners'
+import { HIRE_REQUEST_DAYS } from '../stores/connect'
+import { notify } from '../data/notifications'
 
 // The partner's leads, shared by the list and the lead page, so a reply sent
 // on the page shows on the list when you go back. One copy per demo tier,
@@ -116,48 +118,82 @@ export function matchFor(lead, customers) {
 
 // Won: by the business hiring in Connect, or by the CRM. Adds the project to
 // the matched customer, or makes a new one as Onboarding, not linked yet.
-// ── Hire request ────────────────────────────────────────────────────────────
-// A Connect lead turns Won only when the business hires in Connect, since the
-// hire is where they agree to the terms. Picking Won asks them to: the stage
-// stays put until they accept. A line in the thread marks each step.
-const event = (lead, kind) => lead.messages.push({ id: `${kind}-${Date.now()}`, from: 'you', kind, at: Date.now() })
-export function sendHireRequest(lead, account, by) {
-  lead.hireRequest = { at: Date.now() }
-  event(lead, 'hire-sent')
-  account.log(lead.id, { by, kind: 'note', text: `asked ${lead.company.name} to confirm the hire` })
+// ── The hire ────────────────────────────────────────────────────────────────
+// ⚠️ ONLY THE BUSINESS HIRES. A Connect lead turns Won when the business hires
+// in Connect; the partner can't ask to be hired or set Won by hand (as on
+// staging: "A lead is won when the customer hires you"). Dropped 2026-11-30:
+// the partner's own hire request, which staging never had.
+//
+// ⚠️ THE BUSINESS'S HIRE IS A REQUEST: a card in the thread the partner
+// accepts or declines (with a reason the business sees) within
+// HIRE_REQUEST_DAYS. The business can cancel it, and it expires unanswered.
+// Accepting wins the lead. The business's side is `sendHireRequest`.
+export const openHireRequest = (lead) =>
+  lead?.messages?.findLast((m) => m.kind === 'hire-request' && m.status === 'waiting') ?? null
+
+const hireLine = (lead, kind, from, extra = {}) =>
+  lead.messages.push({ id: `${kind}-${Date.now()}`, from, kind, at: Date.now(), project: lead.project, ...extra })
+
+// Demo: the business plays its side from the Demo menu.
+export function receiveHireRequest(lead) {
+  if (openHireRequest(lead)) return
+  const bid = lead.messages.findLast((m) => m.kind === 'bid')?.bid
+  lead.messages.push({
+    id: `hire-request-${Date.now()}`,
+    from: 'them',
+    kind: 'hire-request',
+    at: Date.now(),
+    status: 'waiting',
+    request: { project: lead.project, price: bid?.price ?? '', weeks: bid?.weeks ?? '' },
+  })
+  notify('partner', { from: { name: lead.company?.name }, action: 'wants to hire you for', target: lead.project, route: `/connect/leads/${lead.id}` })
 }
-export function withdrawHireRequest(lead, account, by) {
-  if (!lead.hireRequest) return
-  lead.hireRequest = null
-  event(lead, 'hire-withdrawn')
-  account.log(lead.id, { by, kind: 'note', text: 'withdrew the hire request' })
+export function acceptHireRequest(lead, account, by) {
+  const card = openHireRequest(lead)
+  if (!card) return
+  card.status = 'accepted'
+  hireLine(lead, 'hire-accepted', 'you')
+  winLead(lead, account, by, { line: false })
 }
-export function declineHireRequest(lead, account) {
-  lead.hireRequest = null
-  lead.messages.push({ id: `hire-declined-${Date.now()}`, from: 'them', kind: 'hire-declined', at: Date.now() })
-  account.log(lead.id, { by: lead.company.contact, kind: 'note', text: 'declined the hire request' })
+export function declineHireRequest(lead, account, by, reason) {
+  const card = openHireRequest(lead)
+  if (!card) return
+  Object.assign(card, { status: 'declined', reason })
+  hireLine(lead, 'hire-declined', 'you', { reason })
+  account.log(lead.id, { by, kind: 'note', text: `declined the hire: ${reason}` })
+}
+// The business cancelled it, or nobody answered in time.
+export function endHireRequest(lead, status) {
+  const card = openHireRequest(lead)
+  if (!card) return
+  card.status = status
+  hireLine(lead, `hire-${status}`, 'them')
+  notify('partner', {
+    from: { name: lead.company?.name },
+    action: status === 'cancelled' ? 'cancelled the hire request for' : `didn’t get your answer in ${HIRE_REQUEST_DAYS} days, so the hire request lapsed for`,
+    target: lead.project,
+    route: `/connect/leads/${lead.id}`,
+  })
 }
 
-// The business hired another partner: the lead is Lost to a competitor, any
-// request is closed, and the thread ends there.
+// The business hired another partner: the lead is Lost to a competitor, and
+// the thread ends there.
 export function hiredElsewhere(lead, account) {
   const by = lead.company?.contact ?? 'The business'
   account.log(lead.id, { by, kind: 'change', field: 'Stage', from: lead.stage, to: 'Lost' })
-  lead.messages.push({ id: `hired-other-${Date.now()}`, from: 'them', kind: 'hired-other', request: Boolean(lead.hireRequest), at: Date.now() })
+  lead.messages.push({ id: `hired-other-${Date.now()}`, from: 'them', kind: 'hired-other', at: Date.now() })
   lead.stage = 'Lost'
   lead.closed = { stage: 'Lost', reason: 'Lost to competitor' }
-  lead.hireRequest = null
 }
 
 // A lead added here has no hire in Connect: the partner marks it Won (`by`).
-export function winLead(lead, account, by = isCrm(lead) ? crmLabel(account) : lead.company.contact) {
+export function winLead(lead, account, by = isCrm(lead) ? crmLabel(account) : lead.company.contact, { line = true } = {}) {
   const match = matchFor(lead, account.customers)
   const target = match && (match.auto || lead.customerMatch === 'yes') ? match.customer : null
   account.log(lead.id, { by, kind: 'change', field: 'Stage', from: lead.stage, to: 'Won' })
   lead.stage = 'Won'
   lead.closed = { stage: 'Won' }
-  lead.hireRequest = null
-  if (hasThread(lead)) lead.messages.push({ id: `hired-${Date.now()}`, from: 'them', kind: 'hired', at: Date.now() })
+  if (line && hasThread(lead)) lead.messages.push({ id: `hired-${Date.now()}`, from: 'them', kind: 'hired', at: Date.now() })
   if (target) {
     account.attachLead(target.id, lead.id)
     lead.customerId = target.id

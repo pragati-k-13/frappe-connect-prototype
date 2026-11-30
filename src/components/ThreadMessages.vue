@@ -6,6 +6,7 @@ import DescriptionText from './DescriptionText.vue'
 import { awaitingRequote, changeLine, isUpdate, quoteStanding } from '../data/messages'
 import { INTEREST_STEP } from '../data/features'
 import { reasonsLine } from '../data/notInterested'
+import { HIRE_REQUEST_DAYS } from '../stores/connect'
 
 // One Connect thread as the partner reads it: the brief, the quote, the
 // moment the company shared its details, replies, and the hire. Shared by the
@@ -24,9 +25,9 @@ const props = defineProps({
   canReply: { type: Boolean, default: false },
   fold: { type: Boolean, default: false },
 })
-const emit = defineEmits(['quote', 'read-brief', 'confirm-quote', 'new-quote'])
+const emit = defineEmits(['quote', 'read-brief', 'confirm-quote', 'new-quote', 'accept-hire', 'decline-hire'])
 
-const hiredAt = computed(() => props.messages.findIndex((m) => m.kind === 'hired'))
+const hiredAt = computed(() => props.messages.findIndex((m) => m.kind === 'hired' || m.kind === 'hire-accepted'))
 const expanded = ref(false)
 const folded = computed(() => props.fold && hiredAt.value > 0 && !expanded.value)
 const shown = computed(() => (folded.value ? props.messages.slice(hiredAt.value) : props.messages))
@@ -57,6 +58,14 @@ const textOf = (m) => (m.kind === 'brief' ? (briefOf(m)?.scope ?? '') : plain(m.
 const answering = computed(() =>
   props.canReply && awaitingRequote(props.messages) ? props.messages.findLast(isUpdate) : null,
 )
+// How a hire request ended: said once, as a line. The card only says it while
+// it's waiting.
+const HIRE_LINE = {
+  'hire-accepted': (m) => `You accepted the hire for ${m.project}`,
+  'hire-declined': (m) => `You declined the hire for ${m.project}: “${m.reason}”`,
+  'hire-cancelled': (m) => `${props.company?.name ?? 'The business'} cancelled the hire request for ${m.project}`,
+  'hire-expired': (m) => `The hire request for ${m.project} lapsed after ${HIRE_REQUEST_DAYS} days`,
+}
 const standing = (m) => quoteStanding(props.messages, props.messages.indexOf(m))
 const messageMenu = (m) => [
   { label: 'Copy text', icon: 'lucide-copy', onClick: () => copy(textOf(m), 'Copied') },
@@ -95,19 +104,11 @@ const messageMenu = (m) => [
         <span class="text-ink-gray-7">{{ company?.name }}</span>
         {{ INTEREST_STEP ? 'is interested in your quote and shared' : 'shared' }} their contact details · {{ time(m.at) }}
       </p>
-      <!-- The hire request, and what became of it. -->
-      <p v-else-if="m.kind === 'hire-sent'" class="mt-6 text-center text-p-sm text-ink-gray-5">
-        You asked <span class="text-ink-gray-7">{{ company?.name }}</span> to confirm the hire · {{ time(m.at) }}
-      </p>
-      <p v-else-if="m.kind === 'hire-withdrawn'" class="mt-6 text-center text-p-sm text-ink-gray-5">
-        Hire request withdrawn · {{ time(m.at) }}
-      </p>
-      <p v-else-if="m.kind === 'hire-declined'" class="mt-6 text-center text-p-sm text-ink-gray-5">
-        <span class="text-ink-gray-7">{{ company?.name }}</span> declined the hire request · {{ time(m.at) }}
-      </p>
       <p v-else-if="m.kind === 'hired-other'" class="mt-6 text-center text-p-sm text-ink-gray-5">
-        <template v-if="m.request">Hire request closed · </template>
         <span class="text-ink-gray-7">{{ company?.name ?? 'The business' }}</span> hired another partner · {{ time(m.at) }}
+      </p>
+      <p v-else-if="HIRE_LINE[m.kind]" class="mt-6 text-pretty text-center text-p-sm text-ink-gray-5">
+        {{ HIRE_LINE[m.kind](m) }} · {{ time(m.at) }}
       </p>
       <!-- The hire: the business agreed to the terms in Connect. -->
       <p v-else-if="m.kind === 'hired'" class="mt-6 text-center text-p-sm text-ink-gray-5">
@@ -196,6 +197,20 @@ const messageMenu = (m) => [
               :label="standing(m) === 'replaced' ? 'Replaced' : 'Quoted before the requirements changed'"
             />
             <Badge v-else-if="!company" class="mt-3" theme="gray" label="Waiting on their decision" />
+          </div>
+
+          <!-- The business's hire request: answered here, as on staging. -->
+          <div v-else-if="m.kind === 'hire-request'" class="mt-1.5 w-full max-w-sm rounded-5 border border-outline-gray-2 p-3.5">
+            <p class="text-p-sm text-ink-gray-6">Hire request</p>
+            <p class="mt-0.5 text-base font-medium text-ink-gray-8">{{ m.request.project }}</p>
+            <p class="text-p-sm tabular-nums text-ink-gray-6">Your quote · {{ m.request.price }} · {{ m.request.weeks }} weeks</p>
+            <template v-if="m.status === 'waiting'">
+              <p class="mt-2 text-p-sm text-ink-gray-6">Answer within {{ HIRE_REQUEST_DAYS }} days</p>
+              <div v-if="canReply" class="mt-3 flex gap-2">
+                <Button variant="solid" label="Accept" @click="emit('accept-hire', m)" />
+                <Button label="Decline" @click="emit('decline-hire', m)" />
+              </div>
+            </template>
           </div>
         </div>
       </div>
