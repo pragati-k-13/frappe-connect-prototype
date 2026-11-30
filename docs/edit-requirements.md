@@ -58,7 +58,7 @@ Requirements are a snapshot: what partners quoted against. Today they can only b
 - From a thread: the business lands back in that thread, scrolled to the new update card, with a toast "Sent to 6 partners".
 - From the project page: they stay on it, and the "Updated" line changes.
 - Nothing changed: Send closes the editor and posts nothing.
-- Send fails: the editor stays open with the edits kept, and an inline error. Closing without saving sends nothing and leaves any hire request as it was.
+- Send fails: the editor stays open with the edits kept, and an inline error. Closing without saving sends nothing.
 
 ## Partner responses
 
@@ -69,7 +69,6 @@ Requirements are a snapshot: what partners quoted against. Today they can only b
 
 ## Locks
 
-- While a hire request is pending, Edit stays available. A hire request comes from the partner and waits on the business, so saving declines it: the editor adds "Saving declines Promantia's hire request. They can send a new one.", and the save button becomes "Decline request and send". Closing the editor changes nothing. The thread shows the declined request, then "Requirements updated".
 - After hire, editing is locked. The Requirements dialog has no Edit button, and a one-line note says "Hired. Changes go through Promantia now".
 
 ## Feedback

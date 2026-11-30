@@ -9,7 +9,7 @@ import StageDot from '../components/StageDot.vue'
 import { usePartnerAccountStore } from '../stores/partnerAccount'
 import { useConnectStore } from '../stores/connect'
 import { PRM_STAGES } from '../data/partnerAccount'
-import { ORIGINS, appsOfLead, companyName, isClosed, lastAt, needsReply, originOf, useLeads } from '../composables/useLeads'
+import { ORIGINS, appsOfLead, companyName, isClosed, lastAt, needsReply, openHireRequest, originOf, useLeads } from '../composables/useLeads'
 import { PROJECT_APPS } from '../data/partners'
 
 // SCREEN — Leads, styled as Frappe CRM's list: a plain breadcrumb, quick
@@ -248,7 +248,7 @@ const time = (at) => {
               </ListCell>
               <ListCell v-if="show('stage')" class="hidden min-w-0 gap-2 md:flex">
                 <StageDot :color="dot(item.stage)" />
-                <span class="truncate text-base text-ink-gray-7">{{ item.stage }}<template v-if="item.hireRequest"> · Hire sent</template></span>
+                <span class="truncate text-base text-ink-gray-7">{{ item.stage }}<template v-if="openHireRequest(item)"> · Hire request</template></span>
               </ListCell>
               <ListCell v-if="show('company')" class="hidden min-w-0 md:flex">
                 <span class="truncate text-base text-ink-gray-7">{{ companyName(item) }}</span>

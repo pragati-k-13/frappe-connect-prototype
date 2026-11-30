@@ -30,7 +30,8 @@ import DescriptionText from '../components/DescriptionText.vue'
 import { PARTNERS, implementerFor, isFrappe } from '../data/partners'
 import { logoFor } from '../data/logos'
 import { STATUS_LABELS, changeLine, isActive, isUpdate, lastAt, quoteStanding, threadStatus } from '../data/messages'
-import { useConnectStore } from '../stores/connect'
+import { HIRE_REQUEST_DAYS, useConnectStore } from '../stores/connect'
+import { askCancelHire } from '../lib/cancelHire'
 import NotInterestedDialog from '../components/NotInterestedDialog.vue'
 import { reasonsLine } from '../data/notInterested'
 import { INTEREST_STEP } from '../data/features'
@@ -232,8 +233,9 @@ const preview = (thread) => {
   if (m.kind === 'company') return `${companyName.value} · shared`
   if (m.kind === 'not-interested') return 'You: not taking this forward'
   if (m.kind === 'restored') return 'You: taking this forward again'
+  if (m.kind === 'hire-request') return `You: hire request for ${m.request.project}`
+  if (HIRE_LINE[m.kind]) return HIRE_LINE[m.kind](m, thread.partner?.name ?? '')
   if (m.kind === 'confirmed') return 'Confirmed their quote'
-  if (m.kind === 'hire-declined') return 'You declined the hire request'
   return m.from === 'you' ? `You: ${body}` : body
 }
 
@@ -490,6 +492,16 @@ const confirmDelete = () => {
   if (open.value && deleting.value) store.deleteMessage(open.value.id, deleting.value.id)
   deleting.value = null
 }
+
+// A hire request's endings, as lines, and its card's status.
+const HIRE_LINE = {
+  'hire-accepted': (m, firm) => `${firm} accepted the hire for ${m.project}`,
+  'hire-declined': (m, firm) => `${firm} declined the hire for ${m.project}: “${m.reason}”`,
+  'hire-cancelled': (m) => `You cancelled the hire request for ${m.project}`,
+  'hire-expired': (m, firm) => `${firm} didn’t answer in ${HIRE_REQUEST_DAYS} days, so the hire request was withdrawn`,
+}
+// While it waits: how it ended is said once, by the line under it.
+const hireStatus = () => `Waiting for ${open.value.partner.name} to accept your hire request`
 
 const messageActions = () =>
   toast.info('Message actions are not built yet', {
@@ -868,8 +880,9 @@ watch(
             <p v-else-if="m.kind === 'restored'" class="mt-6 text-center text-p-sm text-ink-gray-5">
               You're taking this forward again · {{ time(m.at) }}
             </p>
-            <p v-else-if="m.kind === 'hire-declined'" class="mt-6 text-center text-p-sm text-ink-gray-5">
-              You declined <span class="text-ink-gray-7">{{ open.partner.name }}</span>’s hire request · {{ time(m.at) }}
+            <!-- How a hire request ended. See `sendHireRequest`. -->
+            <p v-else-if="HIRE_LINE[m.kind]" class="mt-6 text-pretty text-center text-p-sm text-ink-gray-5">
+              {{ HIRE_LINE[m.kind](m, open.partner.name) }} · {{ time(m.at) }}
             </p>
             <template v-else-if="m.kind === 'company'">
               <p v-if="open.broadcast" class="mt-6 text-center text-p-sm text-ink-gray-5">
@@ -977,6 +990,26 @@ watch(
                   class="fc-message mt-1 max-w-xl text-p-base text-ink-gray-8"
                   v-html="m.body"
                 />
+
+                <!-- The hire request you sent, and where it stands. -->
+                <div
+                  v-else-if="m.kind === 'hire-request'"
+                  class="mt-1.5 w-full max-w-sm rounded-5 border border-outline-gray-2 p-3.5"
+                >
+                  <p class="text-p-sm text-ink-gray-6">Hire request</p>
+                  <p class="mt-0.5 text-base font-medium text-ink-gray-8">{{ m.request.project }}</p>
+                  <p class="text-p-sm tabular-nums text-ink-gray-6">{{ m.request.price }} · {{ m.request.weeks }} weeks</p>
+                  <template v-if="m.status === 'waiting'">
+                    <p class="mt-2 text-p-sm text-ink-gray-7">{{ hireStatus(m) }}</p>
+                    <Button
+                      v-if="m.request.projectId"
+                      class="mt-3"
+                      size="sm"
+                      label="Cancel request"
+                      @click="askCancelHire(store, m.request.projectId, open.partner.name)"
+                    />
+                  </template>
+                </div>
 
                 <!-- The booked call. The external mark is the whole point of the
                    control: the invite is in a calendar this app doesn't own. -->

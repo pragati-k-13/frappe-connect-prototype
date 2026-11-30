@@ -42,6 +42,11 @@ export const readRequestNotification = (id) => {
   if (!notifications.readRequests.includes(id)) notifications.readRequests.push(id)
 }
 
+// Something that just happened, at the top of one side's list.
+export const notify = (side, { from, action, target, route }) => {
+  notifications[side].unshift({ id: `n-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, from: { name: from?.name ?? '' }, action, target, time: Date.now(), read: false, route })
+}
+
 export const resetNotifications = () => {
   notifications.partner = PARTNER()
   notifications.business = BUSINESS()

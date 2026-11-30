@@ -39,10 +39,11 @@ import { useRoute, useRouter } from 'vue-router'
 import { Button, Dropdown, toast } from 'frappe-ui'
 import { emptyBrief } from '../data/custom'
 import { stagesFor } from '../data/project'
+import { PARTNERS } from '../data/partners'
 import { PARTNERSHIP_STATES } from '../data/partnership'
 import { useConnectStore } from '../stores/connect'
 import { usePartnerAccountStore } from '../stores/partnerAccount'
-import { businessUpdatesRequirements, crmLabel, declineHireRequest, hasThread, hiredElsewhere, isClosed, isCrm, reopenLead, threadFor, useLeads, winLead } from '../composables/useLeads'
+import { businessUpdatesRequirements, crmLabel, endHireRequest, hasThread, openHireRequest, receiveHireRequest, hiredElsewhere, isClosed, isCrm, reopenLead, threadFor, useLeads, winLead } from '../composables/useLeads'
 import { awaitingRequote } from '../data/messages'
 
 const store = useConnectStore()
@@ -230,17 +231,19 @@ const leadEvents = computed(() => {
   // A business can only hire you once it's shortlisted you, which is when its
   // name reaches you. It can hire someone else at any point.
   if (isClosed(l)) return []
+  // The business's hire is a request the partner answers on the lead.
+  if (openHireRequest(l))
+    return [
+      { label: 'Business cancels the hire request', icon: 'lucide-x', onClick: () => endHireRequest(l, 'cancelled') },
+      { label: 'Hire request expires', icon: 'lucide-clock', onClick: () => endHireRequest(l, 'expired') },
+    ]
   return [
-    l.company && { label: 'Business hires you', icon: 'lucide-handshake', onClick: () => winLead(l, account) },
+    l.company && { label: 'Business sends a hire request', icon: 'lucide-handshake', onClick: () => receiveHireRequest(l) },
     { label: 'Business hires another partner', icon: 'lucide-user-x', onClick: () => hiredElsewhere(l, account) },
     l.brief && { label: 'Business updates the requirements', icon: 'lucide-file-pen', onClick: () => businessUpdatesRequirements(l) },
-    l.hireRequest && { label: 'Business declines the request', icon: 'lucide-x', onClick: () => declineHireRequest(l, account) },
   ].filter(Boolean)
 })
-// The business side of a hire request: the partner asks, from the lead.
-const hireAskable = computed(
-  () => store.role === 'business' && project.value?.service === 'custom' && !project.value.partnerId && !project.value.hireRequest,
-)
+const hireFirmName = computed(() => PARTNERS.find((p) => p.id === project.value?.hire?.partnerId)?.name ?? 'The partner')
 // The partner's side of finishing: they move the customer to Live in their
 // own Customers page, which reaches the business as a confirm notice. The two
 // sides are separate demos, so the menu plays the partner here.
@@ -367,20 +370,6 @@ const options = computed(() => [
     : []),
   ...(partnershipEvents.value.length ? [{ group: 'This partnership', options: partnershipEvents.value }] : []),
   ...(leadEvents.value.length ? [{ group: 'This lead', options: leadEvents.value }] : []),
-  ...(hireAskable.value
-    ? [
-        {
-          group: 'This project',
-          options: [
-            {
-              label: 'Software@Work asks to be hired',
-              icon: 'lucide-handshake',
-              onClick: () => store.demoHireRequest(project.value.id, 'software-work'),
-            },
-          ],
-        },
-      ]
-    : []),
   ...(project.value?.service === 'custom' && !project.value.partnerId
     ? [
         {
@@ -389,6 +378,19 @@ const options = computed(() => [
             { label: 'Rows', icon: store.quoteLayout === 'rows' ? 'lucide-check' : 'lucide-minus', onClick: () => store.setQuoteLayout('rows') },
             { label: 'Cards', icon: store.quoteLayout === 'cards' ? 'lucide-check' : 'lucide-minus', onClick: () => store.setQuoteLayout('cards') },
             { label: 'Soft cards', icon: store.quoteLayout === 'soft' ? 'lucide-check' : 'lucide-minus', onClick: () => store.setQuoteLayout('soft') },
+          ],
+        },
+      ]
+    : []),
+  // The partner's answer to a hire request, played from the business side.
+  ...(project.value?.hire
+    ? [
+        {
+          group: 'This hire request',
+          options: [
+            { label: `${hireFirmName.value} accepts`, icon: 'lucide-handshake', onClick: () => store.answerHireRequest(project.value.id, true) },
+            { label: `${hireFirmName.value} declines`, icon: 'lucide-x', onClick: () => store.answerHireRequest(project.value.id, false, 'At capacity until January') },
+            { label: 'Request expires', icon: 'lucide-clock', onClick: () => store.expireHireRequest(project.value.id) },
           ],
         },
       ]

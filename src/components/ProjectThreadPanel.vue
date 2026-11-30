@@ -8,7 +8,8 @@ import { PARTNERS } from '../data/partners'
 import { logoFor } from '../data/logos'
 import { changeLine, isUpdate } from '../data/messages'
 import DescriptionText from './DescriptionText.vue'
-import { useConnectStore } from '../stores/connect'
+import { HIRE_REQUEST_DAYS, useConnectStore } from '../stores/connect'
+import { askCancelHire } from '../lib/cancelHire'
 
 // One partner's conversation, beside the project's quotes (the shell's panel
 // slot — see `aside.md`, "Opened from a row"). Opened by Message or by a
@@ -27,6 +28,8 @@ const props = defineProps({
   partnerId: { type: String, required: true },
   // Opened from the note: start a reply to the quote.
   reply: { type: Boolean, default: false },
+  // Opened from a declined hire's reason: the message to open at.
+  focus: { type: String, default: null },
 })
 // `requirements`: open the project's requirements. `read-brief`: open what one
 // sent message carried, `{ brief, previous }`.
@@ -40,7 +43,7 @@ const thread = computed(() => store.threads.find((t) => t.partnerId === props.pa
 const messages = computed(() => thread.value?.messages ?? [])
 const bid = computed(() => props.project.bids?.find((b) => b.partnerId === props.partnerId) ?? null)
 // Hire only while the quote is live: not after a no, and not once someone is hired.
-const canHire = computed(() => Boolean(bid.value && bid.value.state !== 'not-interested' && !props.project.partnerId))
+const canHire = computed(() => Boolean(bid.value && bid.value.state !== 'not-interested' && !props.project.partnerId && !props.project.hire))
 
 const time = (at) => {
   const d = new Date(at)
@@ -120,9 +123,16 @@ const EVENT = {
   'not-interested': () => "You're not taking this forward",
   restored: () => "You're taking this forward again",
   confirmed: () => `${partner.value?.name} confirmed their quote`,
-  'hire-declined': () => `You declined ${partner.value?.name}'s hire request`,
   company: () => 'You shared your company details',
+  // How a hire request ended. See `sendHireRequest`.
+  'hire-accepted': (m) => `${partner.value?.name} accepted the hire for ${m.project}`,
+  'hire-declined': (m) => `${partner.value?.name} declined the hire for ${m.project}: “${m.reason}”`,
+  'hire-cancelled': (m) => `You cancelled the hire request for ${m.project}`,
+  'hire-expired': () => `${partner.value?.name} didn’t answer in ${HIRE_REQUEST_DAYS} days, so the hire request was withdrawn`,
 }
+// The request card's last line: where it stands.
+// While it waits: how it ended is said once, by the line under it.
+const hireStatus = () => `Waiting for ${partner.value?.name} to accept your hire request`
 const quotedOf = (id) => messages.value.find((m) => m.id === id) ?? null
 
 // ── Scrolling, the ring, the reply ──────────────────────────────────────────
@@ -151,6 +161,10 @@ const open = () => {
   replyTo.value = null
   draft.value = ''
   attached.value = true
+  if (props.focus) {
+    nextTick(() => requestAnimationFrame(() => requestAnimationFrame(() => scrollToMessage(props.focus))))
+    return
+  }
   const quote = props.reply
     ? messages.value.findLast((m, i) => m.kind === 'bid' && ownerOf.value[i] === props.project.id)
     : null
@@ -287,8 +301,13 @@ const openInMessages = () => router.push({ name: 'messages', query: { thread: th
             You deleted a message · {{ time(r.m.at) }}
           </p>
 
-          <p v-else-if="EVENT[r.m.kind]" class="mt-4 text-pretty text-center text-p-sm text-ink-gray-5">
-            {{ EVENT[r.m.kind]() }} · {{ time(r.m.at) }}
+          <p
+            v-else-if="EVENT[r.m.kind]"
+            class="mt-4 text-pretty rounded-3 text-center text-p-sm text-ink-gray-5 transition-shadow duration-500"
+            :class="flashed === r.m.id ? 'fc-flash' : ''"
+            :data-message="r.m.id"
+          >
+            {{ EVENT[r.m.kind](r.m) }} · {{ time(r.m.at) }}
           </p>
 
           <div v-else class="group/msg mt-4 flex items-start gap-2.5" :data-message="r.m.id">
@@ -339,6 +358,18 @@ const openInMessages = () => router.push({ name: 'messages', query: { thread: th
                   <span class="text-p-sm text-ink-gray-6">about {{ r.m.bid.weeks }} weeks</span>
                 </p>
                 <p class="mt-1.5 text-p-base leading-relaxed text-ink-gray-6">{{ r.m.bid.note }}</p>
+              </div>
+
+              <!-- The hire request you sent, and where it stands. -->
+              <div v-else-if="r.m.kind === 'hire-request'" class="mt-1.5 rounded-5 border border-outline-gray-2 p-3">
+                <p class="text-p-sm text-ink-gray-6">Hire request</p>
+                <p class="mt-0.5 text-base font-medium text-ink-gray-8">{{ r.m.request.project }}</p>
+                <p class="text-p-sm tabular-nums text-ink-gray-6">{{ r.m.request.price }} · {{ r.m.request.weeks }} weeks</p>
+                <template v-if="r.m.status === 'waiting'">
+                  <p class="mt-2 text-p-sm text-ink-gray-7">{{ hireStatus(r.m) }}</p>
+                  <!-- Cancel where the request is, at the card's foot. -->
+                  <Button class="mt-3" size="sm" label="Cancel request" @click="askCancelHire(store, project.id, partner?.name)" />
+                </template>
               </div>
 
               <p v-else-if="r.m.kind === 'decline'" class="mt-1 text-p-base text-ink-gray-7">

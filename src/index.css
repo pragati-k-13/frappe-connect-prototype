@@ -851,3 +851,16 @@ textarea[data-slot='control'] {
 [data-sonner-toast] [data-title] {
   text-wrap: pretty;
 }
+
+/* A one-row frappe-ui Alert truncates its title. On a phone the hire alerts'
+ * titles carry the point at the end ("· 7 days left", the reason), so there
+ * the row grows and the title wraps. */
+@media (max-width: 639px) {
+  .fc-alert-wrap[data-layout='row'] {
+    height: auto;
+    min-height: 2.5rem;
+  }
+  .fc-alert-wrap [data-slot='title'] {
+    white-space: normal;
+  }
+}

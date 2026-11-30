@@ -527,21 +527,22 @@ need anyone to sign.
 
 | Source        | Won comes from                    | Messages tab | Stage set by            |
 | ------------- | --------------------------------- | ------------ | ----------------------- |
-| Connect brief | The business hiring in Connect    | Yes          | Connect, then sync, then by hand (Won asks the business) |
+| Connect brief | The business hiring in Connect    | Yes          | Connect, then sync, then by hand (not Won) |
 | CRM           | The CRM's Won status, synced      | No           | The CRM. Read-only here, "Set in your CRM" |
 | Added here    | The partner, from the stage menu  | No           | The partner             |
 
-**Asking to be hired.** When the business agrees outside Connect, the partner picks Won from
-the stage menu. Won is always in the menu, so the rule shows where you'd look for it:
+**No asking to be hired** (dropped 2026-11-30, to match staging). Only the business hires; a
+partner can't send a hire request or set Won on a Connect lead by hand. Won stays in the stage
+menu so the rule shows where you'd look for it: picking it on a Connect lead opens "Won comes
+from the hire", "The lead turns Won when Northwind hires you in Connect", and changes nothing.
 
-- On a named lead: "Ask Northwind to confirm the hire?" with Send request. The stage stays put.
-  The thread says "You asked Northwind to confirm the hire", the panel has a Hire request row,
-  "Waiting for Northwind", with Withdraw, and the list's Stage cell reads "Negotiation · Hire
-  sent". Accepted: the stage turns Won as below. Declined or withdrawn: a line in the thread.
-  Moving the lead to Lost, Junk or Closed withdraws it.
-- On an anonymous lead: "Not yet. They need to shortlist you before they can hire you."
-- The business sees a bar at the top of the project, "Software@Work asked you to confirm the
-  hire", with Decline and Review and hire, which opens the existing hire dialog with the terms.
+**The business's hire is a request** (as on staging, 2026-11-30). Hire agrees the terms and
+sends a request card into the thread: project, the firm's quote, "Answer within 7 days", with
+Accept and Decline. Accept confirms in a small dialog and wins the lead. Decline asks for a
+reason, which the business sees. The business can cancel it; unanswered, it lapses after 7 days.
+The card shows a status only while it waits; each ending is one line in the thread. On the
+business side the project shows "Waiting for X to accept · N days left" with Cancel request, no
+quote shows Hire, and the requirements are locked until it ends.
 
 **At the win:**
 

@@ -26,6 +26,7 @@ import { bidFor, repliesToBrief } from '../data/bids'
 import { STARTER_PACKS, packConflicts } from '../data/packs'
 import { recommendedPackValues } from '../data/recommendation'
 import { INTEREST_STEP } from '../data/features'
+import { notify } from '../data/notifications'
 
 // Projects the rail shows by name. Past this, the newest and an "All projects"
 // row that opens the list.
@@ -36,6 +37,8 @@ export const PROJECT_ROWS = 3
 // — which only works while nothing has gone out. `project.sending` holds the
 // firms in that window; the timers live outside the state.
 export const SEND_HOLD_MS = 5000
+// A hire request nobody answers is withdrawn after this many days (staging).
+export const HIRE_REQUEST_DAYS = 7
 const sendTimers = new Map()
 // The conversation panel's sends wait in `outbox` for the same window, with
 // Undo on the message itself rather than in a toast. See `queueMessage`.
@@ -1748,15 +1751,12 @@ export const useConnectStore = defineStore('connect', {
       )
     },
 
-    // ⚠️ A PENDING HIRE REQUEST IS DECLINED by the same save. The request is the
-    // partner's offer on the requirements as they stood; it can't be confirmed
-    // against different ones. The partner can ask again.
-    //
     // Returns null when nothing changed, so the editor can close without
     // posting anything.
     updateRequirements(projectId, patch) {
       const project = this.projects.find((p) => p.id === projectId)
-      if (!project || project.partnerId) return null
+      // Locked while a hire request is out: the partner is answering on these.
+      if (!project || project.partnerId || project.hire) return null
       // Apps live on the project, not in the brief, but change with it.
       const before = { ...this.briefOf(projectId), projectApps: [...(project.apps ?? [])] }
       const after = { ...pickBrief({ ...before, ...patch }), projectApps: [...(patch.projectApps ?? before.projectApps)] }
@@ -1770,15 +1770,11 @@ export const useConnectStore = defineStore('connect', {
       const next = snapshotBrief(project, after, company)
       let mine = null
       for (const thread of recipients) {
-        if (project.hireRequest === thread.partnerId) {
-          thread.messages.push({ id: `hd-${Date.now()}`, from: 'you', at: Date.now(), kind: 'hire-declined' })
-        }
         const prev = thread.messages.findLast((m) => m.kind === 'brief' && m.brief?.projectId === projectId)?.brief
         const msg = updateMessage('you', prev, next)
         thread.messages.push(msg)
         mine ??= msg.id
       }
-      if (project.hireRequest) this.declineHire(projectId)
       project.requirementsUpdatedAt = startedAt
       // The one feedback question, shown once under the business's own event
       // line in whichever thread it lands in.
@@ -2095,55 +2091,89 @@ export const useConnectStore = defineStore('connect', {
       if (!project) return
       project.partnerId = partnerId
       project.termsAt = Date.now()
-      project.hireRequest = null
-      project.hireRequestAt = null
     },
 
-    // A partner asking to be hired, once the business has agreed it outside
-    // Connect. It sits at the top of the project until they hire or decline.
-    // See "Lead to customer" in PARTNER-VIEW-PLAN.md.
-    requestHire(projectId, partnerId) {
+    // ── The hire request (as on staging) ─────────────────────────────────────
+    // ⚠️ HIRE ASKS, THE PARTNER ANSWERS. Hire agrees the terms and sends a
+    // request: the project waits (`project.hire`) until the partner accepts
+    // or declines, the business cancels, or it expires after
+    // `HIRE_REQUEST_DAYS`. Only then is anyone hired. One request at a time.
+    // The request is a card in the thread; its `status` follows the answer,
+    // and each ending posts a line. `project.hireNotice` is the decline or
+    // expiry the business hasn't dismissed yet.
+    sendHireRequest(projectId, partnerId) {
       const project = this.projects.find((p) => p.id === projectId)
-      if (project && !project.partnerId) {
-        project.hireRequest = partnerId
-        project.hireRequestAt = Date.now()
-      }
-    },
-    declineHire(projectId) {
-      const project = this.projects.find((p) => p.id === projectId)
-      if (project) {
-        project.hireRequest = null
-        project.hireRequestAt = null
-      }
-    },
-
-    // The demo's version: a partner can only ask a business it is already
-    // talking to, so the firm is put where it would really be first: its quote
-    // in, marked Interested, and a reply after the call. Then the request.
-    demoHireRequest(projectId, partnerId) {
-      const project = this.projects.find((p) => p.id === projectId)
-      const partner = PARTNERS.find((p) => p.id === partnerId)
-      if (!project || !partner || project.partnerId) return
-      let thread = this.threads.find((t) => t.partnerId === partnerId)
-      if (!thread) {
-        thread = briefThread(partner, project.brief ?? {})
-        this.threads.push(thread)
-      }
-      if (!(project.bids ?? []).some((b) => b.partnerId === partnerId)) {
-        const bid = { ...bidFor(partner, { country: this.company.country }), state: 'pending' }
-        ;(project.bids ??= []).push(bid)
-        thread.messages.push({ ...bidMessage(bid), at: Date.now() - 2 * 86400000 })
-      }
-      this.setBidState(projectId, partnerId, 'shortlisted')
-      thread.messages.push({
-        id: `m-hr-${Date.now()}`,
-        from: 'them',
-        at: Date.now(),
-        kind: 'text',
-        author: repFor(partner.name),
-        body: 'Good to speak today. I’ve sent the hire request, so you can confirm it here.',
+      const bid = project?.bids?.find((b) => b.partnerId === partnerId)
+      if (!project || !bid || project.partnerId || project.hire) return
+      // Hiring shares your details: a request from a quote that never had
+      // them shares them first, so the firm knows who is asking.
+      if (bid.state !== 'shortlisted') this.setBidState(projectId, partnerId, 'shortlisted')
+      const at = Date.now()
+      project.hire = { partnerId, at }
+      project.hireNotice = null
+      this.threadFor(partnerId)?.messages.push({
+        id: `hr-${at}`,
+        from: 'you',
+        at,
+        kind: 'hire-request',
+        status: 'waiting',
+        request: { projectId, project: project.name, price: bid.price, weeks: bid.weeks },
       })
-      this.requestHire(projectId, partnerId)
+    },
+    // The partner's answer. Demo only on this side: the partner answers on
+    // their own lead. Accepting hires them and moves the project on.
+    answerHireRequest(projectId, accept, reason = '') {
+      const project = this.projects.find((p) => p.id === projectId)
+      const partnerId = project?.hire?.partnerId
+      if (!partnerId) return
+      const partner = PARTNERS.find((p) => p.id === partnerId)
+      const lineId = this.endHireRequest(project, accept ? 'accepted' : 'declined', reason)
+      if (accept) {
+        this.choosePartner(projectId, partnerId)
+        this.advanceStage(projectId)
+        // Shown once, the next time the project is open: the hire's moment.
+        project.celebrateHire = true
+        notify('business', { from: partner, action: 'accepted your hire request for', target: project.name, route: `/connect/projects/${projectId}` })
+      } else {
+        const bid = project.bids?.find((b) => b.partnerId === partnerId)
+        if (bid) bid.hireDeclined = { reason, at: Date.now(), lineId }
+        project.hireNotice = { kind: 'declined', partnerId, reason }
+        notify('business', { from: partner, action: 'declined your hire request for', target: project.name, route: `/connect/projects/${projectId}` })
+      }
+    },
+    cancelHireRequest(projectId) {
+      const project = this.projects.find((p) => p.id === projectId)
+      if (project?.hire) this.endHireRequest(project, 'cancelled')
+    },
+    // Demo only: nothing here runs over days.
+    expireHireRequest(projectId) {
+      const project = this.projects.find((p) => p.id === projectId)
+      const partnerId = project?.hire?.partnerId
+      if (!partnerId) return
+      this.endHireRequest(project, 'expired')
+      project.hireNotice = { kind: 'expired', partnerId }
+      notify('business', {
+        from: PARTNERS.find((p) => p.id === partnerId),
+        action: `didn’t answer in ${HIRE_REQUEST_DAYS} days, so your hire request for`,
+        target: `${project.name} was withdrawn`,
+        route: `/connect/projects/${projectId}`,
+      })
+    },
+    endHireRequest(project, status, reason = '') {
+      const thread = this.threadFor(project.hire.partnerId)
+      const card = thread?.messages.findLast((m) => m.kind === 'hire-request' && m.status === 'waiting')
+      if (card) Object.assign(card, { status, reason })
+      const id = `hr-${status}-${Date.now()}`
+      thread?.messages.push({ id, from: status === 'cancelled' ? 'you' : 'them', at: Date.now(), kind: `hire-${status}`, reason, project: project.name })
+      project.hire = null
+      return id
+    },
+    dismissHireNotice(projectId) {
+      const project = this.projects.find((p) => p.id === projectId)
+      if (project) project.hireNotice = null
+    },
+    threadFor(partnerId) {
+      return this.threads.find((t) => t.partnerId === partnerId) ?? null
     },
 
     // ⚠️ SEPARATE FROM THE HIRE, and it has to be: the hire is a commitment and

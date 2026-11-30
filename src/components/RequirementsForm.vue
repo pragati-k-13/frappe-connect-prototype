@@ -6,7 +6,7 @@ import PartnerRegionSelect from './PartnerRegionSelect.vue'
 import { TIERS, TIMELINES, asksCity, briefErrors, budgetBandsFor, partnerWhere } from '../data/custom'
 import { REGION_OF, countriesOfGeo, geoOfCountries } from '../data/quiz'
 import { OPERATIONS, problemsFor } from '../data/company'
-import { INDIA_CITIES, PARTNERS } from '../data/partners'
+import { INDIA_CITIES } from '../data/partners'
 import { useConnectStore } from '../stores/connect'
 
 // Requirements already sent, as fields — the editing state of the one
@@ -51,16 +51,10 @@ const check = () => ({
 })
 const errors = computed(() => (tried.value ? check() : {}))
 
-const requester = computed(() =>
-  project.value?.hireRequest ? PARTNERS.find((p) => p.id === project.value.hireRequest) : null,
-)
 // No count in the button: numbers stay out of buttons. "Save" while no firm
 // has the requirements, since nothing goes out; "Send update" once firms do,
 // since that's what they receive.
-const sendLabel = computed(() => {
-  if (requester.value) return 'Decline request and send'
-  return store.requirementsRecipients(props.projectId).length ? 'Send update' : 'Save'
-})
+const sendLabel = computed(() => (store.requirementsRecipients(props.projectId).length ? 'Send update' : 'Save'))
 
 // Options for the pickers. Timeline is optional, so "No preference" is its
 // empty answer rather than a blank field.
@@ -122,7 +116,7 @@ function submit() {
   return store.updateRequirements(props.projectId, { ...form })
 }
 
-defineExpose({ submit, dirty, sendLabel, requester })
+defineExpose({ submit, dirty, sendLabel })
 </script>
 
 <template>

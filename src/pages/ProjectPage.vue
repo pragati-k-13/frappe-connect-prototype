@@ -33,7 +33,7 @@ import {
 import { appsInUse, sharedAnswers } from '../data/company'
 import { TIMELINES, budgetBandsFor, budgetLabel, partnerWhere, timelineLabel } from '../data/custom'
 import { REGION_OF, countriesOfGeo, geoOfCountries } from '../data/quiz'
-import { SEND_HOLD_MS, useConnectStore } from '../stores/connect'
+import { HIRE_REQUEST_DAYS, SEND_HOLD_MS, useConnectStore } from '../stores/connect'
 import { useContactPartner } from '../utils/contact'
 
 // SCREEN — one project. Where it stands, and what it wants from you next.
@@ -150,7 +150,8 @@ const sentBrief = ref(null)
 // where it was. `reply` when it came from the note. `at` remounts the panel on
 // every open, so a second click on the same note starts the reply again.
 const thread = ref(null)
-const openThread = ({ partnerId, reply = false }) => (thread.value = { partnerId, reply, at: Date.now() })
+// `focus`: a message to open the panel at (a declined hire's line).
+const openThread = ({ partnerId, reply = false, focus = null }) => (thread.value = { partnerId, reply, focus, at: Date.now() })
 watch(() => route.params.id, () => (thread.value = null))
 const canReview = computed(() => Boolean(reviewable.value && project.value?.completedAt && !reviewed.value))
 
@@ -201,6 +202,13 @@ const sentTo = computed(() => (project.value ? store.requirementsRecipients(proj
 //   apps               a dialog first: it labels every quote so far.
 // Before anything is sent there's no one to tell, so changes just save.
 const canEdit = computed(() => Boolean(project.value && !project.value.partnerId && !project.value.service?.startsWith?.('pack')))
+// ⚠️ LOCKED, NOT HIDDEN, while a hire request is out: the pickers still open so
+// the picks can be read (Apps shows only a count), every option off, and the
+// reason at the foot of the list, readable by touch and keyboard, not a hover.
+const pickerLock = computed(() =>
+  project.value?.hire ? `Locked while ${PARTNERS.find((p) => p.id === project.value.hire.partnerId)?.name} answers your hire request` : '',
+)
+const lockOptions = (options) => (pickerLock.value ? options.map((o) => ({ ...o, disabled: true })) : options)
 const saveRequirements = (patch) => {
   if (!project.value.service) return store.updateDraftBrief(project.value.id, patch)
   return store.updateRequirements(project.value.id, patch)
@@ -486,59 +494,36 @@ const chosenBid = computed(
   () => (project.value?.bids ?? []).find((b) => b.partnerId === chosen.value?.id) ?? null,
 )
 
-// Fixed when the dialog opens, so the footer doesn't change while it fades
-// out after a decline clears the request.
-const chosenFromRequest = ref(false)
 const choose = (partnerRecord) => {
   chosen.value = partnerRecord
-  chosenFromRequest.value = project.value?.hireRequest === partnerRecord.id
   hiring.value = true
 }
 
 // ⚠️ THE TERMS AND THE HIRE ARE ONE ACT. `HirePartnerDialog` collects the
 // agreement before the commitment, and `termsAt` records that it happened.
+// ⚠️ HIRE SENDS A REQUEST (as on staging): the partner accepts or declines,
+// and only then is anyone hired. The page shows the wait, so no toast.
 const hire = () => {
-  if (!chosen.value) return
-  // ⚠️ HIRING SHARES YOUR DETAILS. Hire is on every quote now, not only on
-  // the ones whose details went out, so a hire from a quote that never had
-  // them shares them first — the firm cannot start without knowing who you are.
-  const bid = (project.value.bids ?? []).find((b) => b.partnerId === chosen.value.id)
-  if (bid && bid.state !== 'shortlisted') store.setBidState(project.value.id, bid.partnerId, 'shortlisted')
-  store.choosePartner(project.value.id, chosen.value.id)
-  // ⚠️ HIRING ENDS THE STAGE, so it moves on by itself. The stage has no tasks
-  // of its own — the hire was all of it — and leaving somebody on an empty step
-  // with a "Confirm and continue" button asks them to confirm what they just did.
-  store.advanceStage(project.value.id)
-  toast.success(`${chosen.value.name} is your partner`)
+  if (chosen.value) store.sendHireRequest(project.value.id, chosen.value.id)
 }
+
+// ── Waiting on a hire request ───────────────────────────────────────────────
+const hireFirm = computed(() => PARTNERS.find((p) => p.id === project.value?.hire?.partnerId) ?? null)
+const hireNotice = computed(() => {
+  const n = project.value?.hireNotice
+  const firm = n && PARTNERS.find((p) => p.id === n.partnerId)
+  if (!firm) return null
+  // The reason in quote marks: the partner's own words, like a quote's note.
+  return n.kind === 'declined'
+    ? { kind: 'declined', title: `${firm.name} declined the hire`, detail: `“${n.reason}”` }
+    : { kind: 'expired', title: `${firm.name} didn’t answer in ${HIRE_REQUEST_DAYS} days`, detail: '' }
+})
+// While a request is out, the requirements are what the partner is answering.
+const hireLock = computed(() =>
+  hireFirm.value ? `These are locked while ${hireFirm.value.name} answers your hire request.` : '',
+)
 
 const recordWhy = (why) => store.setChooseReason(project.value.id, why)
-
-// ── A partner asking to be hired ────────────────────────────────────────────
-// When the business agreed outside Connect, the partner sends the hire here,
-// since this is where the terms are agreed. Review opens the same hire dialog.
-const requester = computed(() =>
-  project.value?.hireRequest && !project.value.partnerId ? PARTNERS.find((p) => p.id === project.value.hireRequest) ?? null : null,
-)
-const requestedAt = computed(() => {
-  const at = project.value?.hireRequestAt
-  if (!at) return ''
-  const d = new Date(at)
-  return new Date().toDateString() === d.toDateString()
-    ? d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).toLowerCase()
-    : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-})
-// From the hire dialog's Decline request. Undo rather than a confirmation:
-// declining only clears the request, and the partner stays in Interested.
-const declineRequest = () => {
-  const { id, name } = requester.value
-  const projectId = project.value.id
-  store.declineHire(projectId)
-  toast(`Declined ${name}’s request`, {
-    id: `decline-${id}`,
-    action: { label: 'Undo', onClick: () => store.requestHire(projectId, id) },
-  })
-}
 
 // ── Moving on ───────────────────────────────────────────────────────────────
 // Optional tasks do not hold the step up — see `isStageDone`. Packs only:
@@ -678,13 +663,15 @@ const complete = () => {
                         v-if="canEdit"
                         v-model="appsDraft"
                         v-model:open="appsOpen"
-                        :options="APP_OPTIONS"
+                        :options="lockOptions(APP_OPTIONS)"
                         hide-search
                       >
                         <template #item-prefix="{ item }">
                           <Avatar size="xs" shape="square" :image="APP_LOGOS[item.value] ?? undefined" :label="item.label" />
                         </template>
-                        <template #footer />
+                        <template #footer>
+                          <p v-if="pickerLock" class="px-2 py-1.5 text-p-sm text-ink-gray-6" role="status">{{ pickerLock }}</p>
+                        </template>
                         <template #trigger="{ open, setOpen }">
                           <Button variant="ghost" :label="appLabel" :class="open ? '!bg-surface-gray-3' : ''" :style="open ? { '--fc-stack-ring': 'var(--surface-gray-3)' } : null" @click="setOpen(!open)">
                             <template #prefix>
@@ -706,9 +693,12 @@ const complete = () => {
                           side="bottom"
                           align="start"
                           :model-value="termValue(t.key)"
-                          :options="termOptions(t.key)"
+                          :options="lockOptions(termOptions(t.key))"
                           @update:model-value="setTerm(t.key, $event)"
                         >
+                          <template v-if="pickerLock" #footer>
+                            <p class="px-2 py-1.5 text-p-sm text-ink-gray-6" role="status">{{ pickerLock }}</p>
+                          </template>
                           <template #prefix><span :class="t.icon" class="size-4" aria-hidden="true" /></template>
                           <!-- No chevron, like the other pills. An empty slot falls back to it. -->
                           <template #suffix><span class="hidden" /></template>
@@ -720,7 +710,7 @@ const complete = () => {
                       </template>
                     </template>
                     <!-- Where the partners should be. -->
-                    <PartnerRegionSelect v-if="canEdit" v-model="geoDraft" v-model:open="geoOpen">
+                    <PartnerRegionSelect v-if="canEdit" v-model="geoDraft" v-model:open="geoOpen" :locked="pickerLock">
                       <template #trigger="{ open, setOpen }">
                         <Button variant="ghost" :label="headerProps.region" :class="open ? '!bg-surface-gray-3' : ''" @click="setOpen(!open)">
                           <template #prefix><span class="property-icon-globe size-4 text-ink-violet-6" aria-hidden="true" /></template>
@@ -777,14 +767,27 @@ const complete = () => {
                  it five seconds after Send and dropped its filter and sort. -->
             <template v-else-if="stage || draft">
               <div>
-                <!-- frappe-ui Alert, as the partner side's link requests use. -->
+                <!-- How the last hire request ended, above the quotes: the
+                     firm's card has left Quotes by then, so this is the one
+                     place that says why. A request still out has no alert:
+                     its card, first in Quotes, carries the days left and
+                     Cancel request (see `ProjectBids`). -->
+                <!-- One row (no description), the action on the right, the
+                     detail quieter in the title. The theme's own solid
+                     status icon, not a lucide one; the action in the slot
+                     so it stays gray. -->
                 <Alert
-                  v-if="requester"
-                  class="mb-6"
-                  :title="`${requester.name} asked you to confirm the hire${requestedAt ? ` · ${requestedAt}` : ''}`"
-                  :primary-action="{ label: 'Review', onClick: () => choose(requester) }"
-                />
-
+                  v-if="hireNotice && !project.partnerId && !hireFirm"
+                  class="fc-alert-wrap mb-6"
+                  :theme="hireNotice.kind === 'declined' ? 'red' : 'gray'"
+                >
+                  <template #actions>
+                    <Button variant="ghost" size="sm" label="Dismiss" @click="store.dismissHireNotice(project.id)" />
+                  </template>
+                  <template #title>
+                    {{ hireNotice.title }}<span v-if="hireNotice.detail" class="font-normal text-ink-gray-6">: {{ hireNotice.detail }}</span>
+                  </template>
+                </Alert>
                 <!-- The quotes, while nobody is hired. Once somebody is, the
                      decision is made and the partner leads the page. -->
                 <!-- Keyed by project: one instance across the first send, a fresh
@@ -851,6 +854,7 @@ const complete = () => {
         :project="project"
         :partner-id="thread.partnerId"
         :reply="thread.reply"
+        :focus="thread.focus"
         @close="thread = null"
         @hire="choose"
         @requirements="briefOpen = true"
@@ -927,7 +931,7 @@ const complete = () => {
       v-model:open="briefOpen"
       :brief="brief"
       :editable="Boolean(project && !project.partnerId)"
-      :lock-note="project?.service === 'custom' && hiredName ? `Hired. Changes go through ${hiredName} now` : ''"
+      :lock-note="project?.service === 'custom' && hiredName ? `Hired. Changes go through ${hiredName} now` : hireLock"
       own
       :project-id="project?.id ?? null"
       @saved="onRequirementsSaved"
@@ -943,7 +947,7 @@ const complete = () => {
       :omit="['description']"
       :show-project="sentBrief?.brief?.projectId !== project?.id"
       :editable="sent && sentBrief?.brief?.projectId === project?.id"
-      :lock-note="project?.service === 'custom' && hiredName ? `Hired. Changes go through ${hiredName} now` : ''"
+      :lock-note="project?.service === 'custom' && hiredName ? `Hired. Changes go through ${hiredName} now` : hireLock"
       own
       :project-id="sentBrief?.brief?.projectId ?? project?.id ?? null"
       close-on-save
@@ -954,10 +958,15 @@ const complete = () => {
       v-model:open="hiring"
       :partner="chosen"
       :bid="chosenBid"
-      :from-request="chosenFromRequest"
-      @decline="declineRequest"
       @hire="hire"
       @why="recordWhy"
+    />
+    <!-- The partner accepted: the celebration, once. -->
+    <HirePartnerDialog
+      :open="Boolean(project?.celebrateHire && partner)"
+      :partner="partner"
+      celebrate
+      @update:open="!$event && (project.celebrateHire = false)"
     />
   </ConnectShell>
 </template>

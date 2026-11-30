@@ -10,7 +10,8 @@ import NotInterestedDialog from './NotInterestedDialog.vue'
 import { PARTNERS } from '../data/partners'
 import { quoteStanding } from '../data/messages'
 import { MISS_LABEL, briefErrors, fitRank, recommendedPartners } from '../data/custom'
-import { useConnectStore } from '../stores/connect'
+import { HIRE_REQUEST_DAYS, useConnectStore } from '../stores/connect'
+import { askCancelHire } from '../lib/cancelHire'
 import { INTEREST_STEP } from '../data/features'
 
 // The replies to a broadcast, and the whole of choosing a partner.
@@ -70,8 +71,9 @@ const isStale = (partnerId) => {
   return i >= 0 && quoteStanding(msgs, i) === 'stale'
 }
 
-// ⚠️ SORTED FROM ONE MENU: partner, quote, timeline or arrival. Either way the
-// firm that asked to be hired stays first, so the notice above has its card.
+// ⚠️ SORTED FROM ONE MENU: partner, quote, timeline or arrival. Whatever the
+// sort, the quote you sent a hire request to stays first: with no alert above
+// the list, its card is where the request shows.
 //
 // ⚠️ WITH NO SORT CHOSEN, THE ORDER QUOTES ARRIVED — NOT TIER. People pick
 // from the top rows, so a tier-first order handed most broadcasts to the same
@@ -120,6 +122,7 @@ const byFit = (a, b) => (rank.value.get(a.partnerId) ?? 999) - (rank.value.get(b
 // a price or timeline order has nothing to order them by.
 const orderUnquoted = (a, b) =>
   sort.value.key === 'partner' ? (sort.value.dir === 'asc' ? 1 : -1) * COMPARE.partner(a, b) : byFit(a, b)
+const pinned = (r) => (props.project.hire?.partnerId === r.partnerId ? 0 : 1)
 const rows = computed(() => {
   const { key, dir } = sort.value
   const sign = dir === 'asc' ? 1 : -1
@@ -133,11 +136,7 @@ const rows = computed(() => {
       arrivedAt: arrivedAt(bid.partnerId),
     }))
     .filter((r) => r.partner)
-    .sort(
-      (a, b) =>
-        (b.partnerId === props.project.hireRequest) - (a.partnerId === props.project.hireRequest) ||
-        (key ? sign * COMPARE[key](a, b) : byDefault(a, b)),
-    )
+    .sort((a, b) => pinned(a) - pinned(b) || (key ? sign * COMPARE[key](a, b) : byDefault(a, b)))
 })
 
 // ⚠️ EVERYONE IT WENT TO STAYS IN THE LIST. The firms that haven't quoted
@@ -279,7 +278,7 @@ const sendNotInterested = (payload) => {
 // shared" was a view when sharing was a separate step; every Send shares them
 // now, so it no longer splits the list.
 const VIEWS = {
-  quoted: { match: (r) => r.state !== 'not-interested' },
+  quoted: { match: (r) => r.state !== 'not-interested' && !r.hireDeclined },
   waiting: { match: () => false },
   notSent: { match: () => false },
 }
@@ -315,7 +314,7 @@ const isHidden = (id) => hiddenIds.value.includes(id)
 // ⚠️ CLOSED IS THREE NOES IN ONE TAB: the firm declined, you said not
 // interested, or you hid it. Each card still says which. Three tabs for them
 // pushed the bar past the column as soon as a suggestion appeared.
-const isClosedQuote = (r) => isHidden(r.partnerId) || r.state === 'not-interested'
+const isClosedQuote = (r) => isHidden(r.partnerId) || r.state === 'not-interested' || Boolean(r.hireDeclined)
 const isClosedOther = (r) => isHidden(r.partnerId) || r.status === 'declined' || r.status === 'passed'
 const rowsIn = (key) =>
   key === 'closed'
@@ -417,13 +416,31 @@ const messageAction = (row) => ({
   onClick: () => emit('message', { partnerId: row.partnerId }),
   onReply: () => emit('message', { partnerId: row.partnerId, reply: true }),
 })
+// ⚠️ ONE HIRE REQUEST AT A TIME (as on staging): while one is out, no quote
+// shows Hire, and the requested one has Cancel request in place of Not
+// interested.
+const requested = (row) => props.project.hire?.partnerId === row.partnerId
+const hireDaysLeft = computed(() => {
+  const at = props.project.hire?.at
+  return at ? Math.max(1, Math.ceil(HIRE_REQUEST_DAYS - (Date.now() - at) / 864e5)) : 0
+})
+// ⚠️ CANCEL REQUEST WHERE NOT INTERESTED GOES: it's this card's "no", so it
+// takes the left of the foot, the ghost button with an icon, and asks first.
+const cancelAction = (row) => ({
+  kind: 'dismiss',
+  label: 'Cancel request',
+  icon: 'lucide-x',
+  onClick: () => askCancelHire(store, props.project.id, row.partner.name),
+})
 const quoteActions = (row) =>
   [
     isHidden(row.partnerId)
       ? { kind: 'primary', label: 'Restore', onClick: () => unhide(row) }
-      : row.state !== 'not-interested' && { kind: 'primary', label: 'Hire', hire: true, onClick: () => emit('choose', row.partner) },
+      : row.state !== 'not-interested' && !props.project.hire && { kind: 'primary', label: 'Hire', hire: true, onClick: () => emit('choose', row.partner) },
     messageAction(row),
+    requested(row) && cancelAction(row),
     !isHidden(row.partnerId) &&
+      !requested(row) &&
       row.state !== 'not-interested' && { kind: 'dismiss', label: 'Not interested', icon: 'lucide-thumbs-down', onClick: () => passOn(row) },
   ].filter(Boolean)
 const otherActions = (row) =>
@@ -457,7 +474,10 @@ const closedRows = computed(() => {
   const quotes = visible.value.map((r) => ({
     partnerId: r.partnerId,
     partner: r.partner,
-    kind: isHidden(r.partnerId) ? 'hidden' : 'passed',
+    kind: isHidden(r.partnerId) ? 'hidden' : r.hireDeclined ? 'hire-declined' : 'passed',
+    reason: r.hireDeclined?.reason ?? '',
+    declinedOn: r.hireDeclined ? new Date(r.hireDeclined.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '',
+    lineId: r.hireDeclined?.lineId ?? null,
     price: r.price,
     back: 'Quotes',
   }))
@@ -470,11 +490,11 @@ const closedRows = computed(() => {
   const suggested = visibleRecommended.value.map((r) => ({ partnerId: r.partnerId, partner: r.partner, kind: 'hidden', back: 'Suggested' }))
   return [...quotes, ...others.filter((r) => r.kind !== 'declined'), ...suggested, ...others.filter((r) => r.kind === 'declined')]
 })
-const CLOSED_REASON = { passed: 'You passed', hidden: 'Hidden', declined: 'Declined to quote' }
-const CLOSED_DOT = { passed: STATUS.passed.dot, hidden: STATUS.passed.dot, declined: STATUS.declined.dot }
+const CLOSED_REASON = { passed: 'You passed', hidden: 'Hidden', declined: 'Declined to quote', 'hire-declined': 'Declined the hire' }
+const CLOSED_DOT = { passed: STATUS.passed.dot, hidden: STATUS.passed.dot, declined: STATUS.declined.dot, 'hire-declined': STATUS.declined.dot }
 const closedActions = (r) =>
   [
-    r.kind !== 'declined' && { kind: 'dismiss', label: 'Restore', icon: 'lucide-rotate-ccw', onClick: () => restore(r) },
+    !['declined', 'hire-declined'].includes(r.kind) && { kind: 'dismiss', label: 'Restore', icon: 'lucide-rotate-ccw', onClick: () => restore(r) },
     messageAction(r),
   ].filter(Boolean)
 // One toast for every Restore on these cards: where the firm went back to.
@@ -577,9 +597,19 @@ const EMPTY = {
               <span class="flex flex-col items-end gap-0.5">
                 <span class="inline-flex items-center gap-2 text-base text-ink-gray-7">
                   <StageDot :color="CLOSED_DOT[r.kind]" />
-                  {{ CLOSED_REASON[r.kind] }}
+                  {{ CLOSED_REASON[r.kind] }}<template v-if="r.declinedOn"> · {{ r.declinedOn }}</template>
                 </span>
-                <span v-if="r.price" class="text-sm tabular-nums text-ink-gray-6">{{ r.price }}</span>
+                <!-- A declined hire gives the partner's reason in place of the
+                     price: their words, in quotes, on one line. It opens the
+                     conversation at the decline, as a quote's note opens it
+                     at the quote, where the whole reason and its date are. -->
+                <button
+                  v-if="r.reason"
+                  type="button"
+                  class="max-w-56 truncate rounded-3 text-sm text-ink-gray-6 underline-offset-2 hover:text-ink-gray-8 hover:underline focus-visible:focus-ring"
+                  @click="emit('message', { partnerId: r.partnerId, focus: r.lineId })"
+                >“{{ r.reason }}”</button>
+                <span v-else-if="r.price" class="text-sm tabular-nums text-ink-gray-6">{{ r.price }}</span>
               </span>
             </template>
           </PartnerCard>
@@ -593,25 +623,34 @@ const EMPTY = {
             :partner="row.partner"
             :layout="layout"
             :active="activeId === row.partnerId"
-            :weeks="row.weeks"
+            :weeks="requested(row) ? null : row.weeks"
             :note="row.note"
             :actions="quoteActions(row)"
           >
             <template #badges>
-              <Badge v-if="project.hireRequest === row.partnerId" theme="blue" label="Requested" />
               <!-- In Closed, which no it was. -->
-              <Badge v-else-if="isHidden(row.partnerId)" theme="gray" label="Hidden" />
+              <Badge v-if="isHidden(row.partnerId)" theme="gray" label="Hidden" />
               <Badge v-else-if="row.state === 'not-interested'" theme="gray" label="Not interested" />
             </template>
             <template #aside>
-              <!-- ⚠️ A QUOTE FROM BEFORE THE REQUIREMENTS CHANGED gets a history
-                   icon before its price, named by the tooltip — once per
-                   quote, not a badge on every row. -->
-              <span class="inline-flex items-center gap-1.5">
-                <Tooltip v-if="row.stale" text="Quoted before your requirements changed">
-                  <span tabindex="0" class="lucide-history size-4 shrink-0 rounded-3 text-ink-gray-5 focus-visible:focus-ring" aria-label="Quoted before your requirements changed" />
-                </Tooltip>
-                <span class="text-lg font-semibold tabular-nums text-ink-gray-7">{{ row.price }}</span>
+              <!-- The requested quote: its status and the days it has left
+                   over the price, and the weeks beside the price (not under
+                   it), so the corner stays two lines like every other card's. -->
+              <span class="flex flex-col items-end gap-0.5">
+                <span v-if="requested(row)" class="mb-0.5 inline-flex items-center gap-2 text-base text-ink-gray-7">
+                  <StageDot color="bg-surface-blue-7" />Hire requested
+                  <span class="text-ink-gray-6">· {{ hireDaysLeft }} {{ hireDaysLeft === 1 ? 'day' : 'days' }} left</span>
+                </span>
+                <!-- ⚠️ A QUOTE FROM BEFORE THE REQUIREMENTS CHANGED gets a history
+                     icon before its price, named by the tooltip — once per
+                     quote, not a badge on every row. -->
+                <span class="inline-flex items-baseline gap-1.5">
+                  <Tooltip v-if="row.stale" text="Quoted before your requirements changed">
+                    <span tabindex="0" class="lucide-history size-4 shrink-0 self-center rounded-3 text-ink-gray-5 focus-visible:focus-ring" aria-label="Quoted before your requirements changed" />
+                  </Tooltip>
+                  <span class="text-lg font-semibold tabular-nums text-ink-gray-7">{{ row.price }}</span>
+                  <span v-if="requested(row)" class="text-sm tabular-nums text-ink-gray-6">· {{ row.weeks }} weeks</span>
+                </span>
               </span>
             </template>
           </PartnerCard>
