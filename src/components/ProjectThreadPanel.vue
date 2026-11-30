@@ -98,8 +98,9 @@ const rows = computed(() => {
       }
       if (!fold.open) return
     } else if (fold) {
-      // An opened fold ends in a rule, so its messages stay apart from these.
-      if (fold.open) out.push({ type: 'rule', key: `rule-${m.id}` })
+      // A fold ends in a rule: under its line when closed, under its messages
+      // when open, so the rule always marks where this project's start.
+      out.push({ type: 'rule', key: `rule-${m.id}` })
       fold = null
       shownDay = null
     }
@@ -107,6 +108,9 @@ const rows = computed(() => {
     out.push({ type: 'message', key: m.id, m, newDay: day !== shownDay })
     shownDay = day
   })
+  // A fold at the end gets its rule only once something of this project's
+  // follows it: a message still sending.
+  if (fold && outbox.value.length) out.push({ type: 'rule', key: `rule-${fold.key}` })
   return out
 })
 
@@ -187,7 +191,7 @@ const draftBrief = computed(() => store.briefOf(props.project.id) ?? {})
 const draftLine = computed(() => (draftBrief.value.scope ?? '').trim().split('\n')[0])
 
 // ⚠️ HELD FOR UNDO, ON THE MESSAGE. Every send waits in the store's outbox
-// for a few seconds, drawn below as "Sending…" with Undo beside it. Undo puts
+// for a few seconds, drawn below as "Sending… · Undo" in the message's line. Undo puts
 // the text back in the composer, and a draft's requirements back as the
 // attachment. See `queueMessage`.
 const send = () => {
@@ -257,21 +261,18 @@ const openInMessages = () => router.push({ name: 'messages', query: { thread: th
     <div class="px-4 pb-6 pt-4">
       <p v-if="!messages.length && !outbox.length && !withRequirements" class="py-10 text-center text-p-sm text-ink-gray-5">No messages yet</p>
       <template v-for="r in rows" :key="r.key">
-        <!-- Another project's messages, folded into a divider that names it. -->
-        <div v-if="r.type === 'fold'" class="mt-4 flex items-center gap-3 first:mt-0">
-          <span class="flex-1 border-t border-outline-gray-2" aria-hidden="true" />
-          <p class="shrink-0 text-p-sm text-ink-gray-5">
-            {{ r.label }} ·
-            <button
-              type="button"
-              class="text-ink-gray-7 underline underline-offset-2 hover:text-ink-gray-8"
-              :aria-expanded="r.open"
-              @click="toggleFold(r.key)"
-            >{{ r.open ? 'Hide' : 'Show' }}</button>
-          </p>
-          <span class="flex-1 border-t border-outline-gray-2" aria-hidden="true" />
-        </div>
-        <div v-else-if="r.type === 'rule'" class="mt-5 border-t border-outline-gray-2" aria-hidden="true" />
+        <!-- Another project's messages, folded under a line that names it. The
+             rule below (`rule`) separates them from this project's. -->
+        <p v-if="r.type === 'fold'" class="mt-4 text-center text-p-sm text-ink-gray-5 first:mt-0">
+          {{ r.label }} ·
+          <button
+            type="button"
+            class="text-ink-gray-7 underline underline-offset-2 hover:text-ink-gray-8"
+            :aria-expanded="r.open"
+            @click="toggleFold(r.key)"
+          >{{ r.open ? 'Hide' : 'Show' }}</button>
+        </p>
+        <div v-else-if="r.type === 'rule'" class="mt-4 border-t border-outline-gray-2" aria-hidden="true" />
 
         <template v-else>
           <p v-if="r.newDay" class="mb-1 mt-5 text-center text-p-sm text-ink-gray-5 first:mt-0">{{ dayLabel(r.m.at) }}</p>
@@ -385,6 +386,13 @@ const openInMessages = () => router.push({ name: 'messages', query: { thread: th
             <span class="font-medium text-ink-gray-8">You</span>
             <span class="text-ink-gray-5">·</span>
             <span class="text-ink-gray-5">Sending…</span>
+            <span class="text-ink-gray-5">·</span>
+            <!-- Undo sits with the status it undoes, as a link like the fold's Show. -->
+            <button
+              type="button"
+              class="text-ink-gray-7 underline underline-offset-2 hover:text-ink-gray-8"
+              @click="undo(e.id)"
+            >Undo</button>
           </p>
           <template v-if="e.kind === 'brief'">
             <DescriptionText v-if="draftBrief.scope" class="mt-1" :text="draftBrief.scope" />
@@ -399,7 +407,6 @@ const openInMessages = () => router.push({ name: 'messages', query: { thread: th
           </template>
           <div v-if="e.body" class="fc-message text-p-base text-ink-gray-8" :class="e.kind === 'brief' ? 'mt-3' : 'mt-1'" v-html="e.body" />
         </div>
-        <Button class="shrink-0" variant="ghost" size="sm" label="Undo" @click="undo(e.id)" />
       </div>
     </div>
   </ScrollArea>
