@@ -403,8 +403,6 @@ watch(tabs, (t) => {
 const sent = computed(() => props.project.broadcast?.partnerIds?.length ?? 0)
 
 
-// Which layout the cards take — the Demo menu's "Quote layout".
-const layout = computed(() => store.quoteLayout)
 
 // Each card's actions as data — see `PartnerCard`.
 // Opens the conversation beside the list, not on Messages, so the quotes stay
@@ -579,17 +577,14 @@ const EMPTY = {
       <div class="mt-4">
         <EmptyState v-if="!visible.length && !visibleOthers.length && !visibleRecommended.length" ref="emptyEl" :style="{ minHeight: emptyH }" dashed :icon="(EMPTY[view] ?? EMPTY.quoted).icon" :title="(EMPTY[view] ?? EMPTY.quoted).title" />
 
-        <!-- Two layouts while we choose, from the Demo menu — see
-             `PartnerCard`. Rows are divided, never ruled above the first;
-             cards sit 16px apart. Quotes first, then the firms you're waiting
-             on, suggestions, and declines last. -->
+        <!-- Cards 16px apart (see `PartnerCard`). Quotes first, then the
+             firms you're waiting on, suggestions, and declines last. -->
         <div v-else-if="view === 'closed'" class="space-y-4">
           <PartnerCard
             v-for="r in closedRows"
             :key="r.partnerId"
             :data-partner="r.partnerId"
             :partner="r.partner"
-            :layout="layout"
             :active="activeId === r.partnerId"
             :actions="closedActions(r)"
           >
@@ -621,7 +616,6 @@ const EMPTY = {
             :key="row.partnerId"
             :data-partner="row.partnerId"
             :partner="row.partner"
-            :layout="layout"
             :active="activeId === row.partnerId"
             :weeks="row.weeks"
             :note="row.note"
@@ -664,7 +658,6 @@ const EMPTY = {
               :key="row.partnerId"
               :data-partner="row.partnerId"
               :partner="row.partner"
-              :layout="layout"
               :active="activeId === row.partnerId"
               :actions="otherActions(row)"
             >
@@ -685,7 +678,6 @@ const EMPTY = {
               :key="row.partnerId"
               :data-partner="row.partnerId"
               :partner="row.partner"
-              :layout="layout"
               :active="activeId === row.partnerId"
               :actions="suggestedActions(row)"
             >

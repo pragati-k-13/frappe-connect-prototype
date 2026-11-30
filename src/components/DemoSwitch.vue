@@ -370,18 +370,6 @@ const options = computed(() => [
     : []),
   ...(partnershipEvents.value.length ? [{ group: 'This partnership', options: partnershipEvents.value }] : []),
   ...(leadEvents.value.length ? [{ group: 'This lead', options: leadEvents.value }] : []),
-  ...(project.value?.service === 'custom' && !project.value.partnerId
-    ? [
-        {
-          group: 'Quote layout',
-          options: [
-            { label: 'Rows', icon: store.quoteLayout === 'rows' ? 'lucide-check' : 'lucide-minus', onClick: () => store.setQuoteLayout('rows') },
-            { label: 'Cards', icon: store.quoteLayout === 'cards' ? 'lucide-check' : 'lucide-minus', onClick: () => store.setQuoteLayout('cards') },
-            { label: 'Soft cards', icon: store.quoteLayout === 'soft' ? 'lucide-check' : 'lucide-minus', onClick: () => store.setQuoteLayout('soft') },
-          ],
-        },
-      ]
-    : []),
   // The partner's answer to a hire request, played from the business side.
   ...(project.value?.hire
     ? [
