@@ -18,7 +18,7 @@
 
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Badge, Button, MultiSelect, ScrollArea, Tooltip, toast } from 'frappe-ui'
+import { Badge, Button, MultiSelect, ScrollArea, TextInput, Tooltip, toast } from 'frappe-ui'
 import ConnectShell from '../components/ConnectShell.vue'
 import BarField from '../components/BarField.vue'
 import PartnerFilter from '../components/PartnerFilter.vue'
@@ -73,9 +73,11 @@ const fromQuery = (q) => {
     reply: num(q.reply, REPLIES),
   }
 }
-const toQuery = ({ countries, segments, tier, apps, rating, reply }) =>
+// `q` is the signed-in name search, carried with the filters so Back from a
+// profile returns to the same search.
+const toQuery = ({ countries, segments, tier, apps, rating, reply, q }) =>
   Object.fromEntries(
-    Object.entries({ country: countries, industry: segments, tier, app: apps, rating, reply }).filter(
+    Object.entries({ q: q || null, country: countries, industry: segments, tier, app: apps, rating, reply }).filter(
       ([, v]) => v != null && !(Array.isArray(v) && !v.length),
     ),
   )
@@ -137,7 +139,7 @@ const picked = computed(() => (isResults.value ? applied.value : draft.value))
 const search = (patch, how = 'push') =>
   router[how]({
     name: 'partner-search',
-    query: toQuery({ ...applied.value, ...tagValues(), ...patch }),
+    query: toQuery({ ...applied.value, ...tagValues(), q: nameQuery.value, ...patch }),
   })
 
 // Search runs as a view transition: the page changes, not its controls. The
@@ -256,25 +258,68 @@ onBeforeUnmount(() => barObserver?.disconnect())
 // ── The Filter ──────────────────────────────────────────────────────────────
 // Tier, App, Rating and Reply time in one Filter (PartnerFilter, Helpdesk's
 // pattern), so the row always fits on one line. App takes several values;
-// the rest one each.
+// the rest one each. Country and industry are its quick filters, as in
+// Helpdesk: set from their dropdowns, but counted and cleared by the Filter.
 const APP_OPTIONS = APPS.map((a) => ({ label: a.label, value: a.value }))
+const asOptions = (values) => values.map((v) => ({ label: v, value: v }))
 const FILTER_FIELDS = [
+  { key: 'countries', icon: 'lucide-map-pin', label: 'Country', options: asOptions([...ALL_COUNTRIES]), multiple: true, quick: true },
+  { key: 'segments', icon: 'lucide-factory', label: 'Industry', options: asOptions([...SEGMENTS]), multiple: true, quick: true },
   { key: 'tier', icon: 'lucide-award', label: 'Tier', options: TIERS, multiple: false },
   { key: 'apps', icon: 'lucide-layout-grid', label: 'App', options: APP_OPTIONS, multiple: true },
   { key: 'rating', icon: 'lucide-star', label: 'Rating', options: RATINGS, multiple: false },
   { key: 'reply', icon: 'lucide-clock', label: 'Reply time', options: REPLIES, multiple: false },
 ]
+const filterValues = computed(() => ({ ...applied.value, ...tagValues() }))
 const setFilter = (key, value) => search({ [key]: value }, 'replace')
-const clearTags = () => search({ tier: null, apps: [], rating: null, reply: null }, 'replace')
+
+// ── Name search (signed in) ─────────────────────────────────────────────────
+// Leads the toolbar, and lives in the URL as `q`. The filters still apply:
+// name matches inside them are the list, and matches outside them (the
+// pre-filled country hides a partner you were told about) follow under
+// "Outside your filters", so no partner is ever hidden by a filter you
+// didn't pick. Escape clears it.
+const nameQuery = computed({
+  get: () => (hasAccount.value && typeof route.query.q === 'string' ? route.query.q : ''),
+  set: (v) => search({ q: v }, 'replace'),
+})
+const searching = computed(() => !!nameQuery.value.trim())
+const named = computed(() => (searching.value ? store.partnersNamed(nameQuery.value) : null))
 
 // ── The list ────────────────────────────────────────────────────────────────
-const results = computed(() => store.results)
-// Partners one lifted filter away, as one list in the store's group order.
-// Each row's city and industries already show what differs, so no group
-// titles. A partner misses exactly one filter, so no one appears twice.
-const suggestions = computed(() => (isResults.value ? store.suggestions.flatMap((g) => g.partners) : []))
+const results = computed(() => named.value?.inside ?? store.results)
+// Below the list: while searching, name matches outside the filters;
+// otherwise partners one lifted filter away, as one list in the store's
+// group order. Each row's city and industries already show what differs, so
+// no group titles. A partner misses exactly one filter, so no one appears
+// twice.
+const more = computed(() => {
+  if (named.value) return named.value.outside
+  return isResults.value ? store.suggestions.flatMap((g) => g.partners) : []
+})
+const moreTitle = computed(() => (named.value ? 'Outside your filters' : 'More partners to consider'))
 // Nothing matched and nothing is one step away: the empty state.
-const emptied = computed(() => !results.value.length && !suggestions.value.length)
+const emptied = computed(() => !results.value.length && !more.value.length)
+
+// Signed in, one line under the filters says what the list holds, and when
+// it holds nothing, offers the way out.
+const countLabel = (n) => `${n} ${n === 1 ? 'partner' : 'partners'}`
+const resultLine = computed(() => {
+  const q = nameQuery.value.trim()
+  const n = results.value.length
+  if (!searching.value) return n ? countLabel(n) : 'No partners match these filters'
+  if (n) return `${countLabel(n)} named “${q}”`
+  return more.value.length ? `No partners named “${q}” match these filters` : `No partners named “${q}”`
+})
+const clearFilters = () =>
+  search({ countries: [], segments: [], tier: null, apps: [], rating: null, reply: null }, 'replace')
+// The empty line's one action: lift the filters when they're what's in the
+// way, or the search when nothing anywhere has that name.
+const lineAction = computed(() => {
+  if (results.value.length) return null
+  if (searching.value && !more.value.length) return { label: 'Clear search', run: () => (nameQuery.value = '') }
+  return { label: 'Clear filters', run: clearFilters }
+})
 
 // ⚠️ Inert. There is no feedback form, and a text field in a toast isn't one.
 const feedbackToast = () =>
@@ -375,36 +420,56 @@ const feedbackToast = () =>
     </section>
 
     <div class="fc-page-list pb-10" :class="isLanding ? 'pt-12' : hasAccount ? 'pt-5' : 'pt-6'">
-      <!-- The list's title with its count. One title that never changes:
-           the results view's chips already say where and what. "Certified"
-           carries the hero's promise onto the list it leads to. -->
-      <!-- Signed out, the title anchors the page (the website bar has no page
-           title): a page title, then the filters under it. Signed in, the
-           app's top bar names the page, so it reads as an app list: the
-           filters lead as a toolbar, then the matches get a section title the
-           size of "More partners to consider", so the two lists are siblings. -->
-      <div class="flex flex-col" :class="hasAccount ? 'gap-8' : 'gap-4'">
-        <div class="flex min-w-0 shrink-0 items-center gap-2">
-          <h1 v-if="isResults" class="truncate font-semibold text-ink-gray-9" :class="hasAccount ? 'text-lg' : 'text-2xl'">Certified partners</h1>
+      <!-- Signed out, the title and its count anchor the page (the website bar
+           has no page title), then the filters under it. "Certified" carries
+           the hero's promise onto the list it leads to.
+           Signed in, the top bar names the page, so a headline says what it's
+           for, the visitors' hero line one step smaller; then the toolbar,
+           then one line saying what the list holds. The count sits under the
+           filters, not in a title above them, because the filters change it. -->
+      <div class="flex flex-col" :class="hasAccount ? 'gap-3' : 'gap-4'">
+        <h1 v-if="hasAccount" class="text-xl font-semibold text-ink-gray-8">Work with certified Frappe Partners</h1>
+        <div v-else class="flex min-w-0 shrink-0 items-center gap-2">
+          <h1 v-if="isResults" class="truncate text-2xl font-semibold text-ink-gray-9">Certified partners</h1>
           <h2 v-else class="text-lg font-semibold text-ink-gray-9">All partners</h2>
           <Badge :label="results.length" />
         </div>
 
-        <!-- ── The filter row (results view) ────────────────────────────────
-             Part of the page, not sticky. Location and industry lead, subtle
-             (gray fill), because they always hold an answer, even "Any …",
-             capped at 180px so a long pick truncates instead of pushing the
-             row. The Filter follows after a rule: all three narrow the same
-             list, so they sit together, and the rule keeps it from reading as a
-             third question. On phones it leads the row, so it's never scrolled
-             off-screen behind them. -->
-        <ScrollArea v-if="isResults" orientation="horizontal" class="-mx-5 min-w-0 md:mx-0" :class="hasAccount && 'order-first'" viewport-class="px-5 md:px-0">
-          <div class="flex items-center gap-1.5">
+        <!-- ── The toolbar (results view) ───────────────────────────────────
+             Part of the page, not sticky. Signed in, the name search leads at
+             a fixed 240px. Below `md` it takes its own full-width row and the
+             filters scroll under it.
+             Location and industry are subtle (gray fill), because they always
+             hold an answer, even "Any …". A fixed 160px, the pre-redesign
+             row's width, so a pick never moves the row: a long one truncates.
+             No icons: every value already says what it is ("3 countries",
+             "Retail"), and without them the value gets 120px. The Filter
+             follows after a
+             rule: all three narrow the same list, so they sit together, and the
+             rule keeps it from reading as a third question. On phones it leads
+             the filters, so it's never scrolled off-screen behind them. -->
+        <div v-if="isResults" class="flex flex-col gap-2 md:flex-row md:items-center md:gap-1.5">
+          <TextInput
+            v-if="hasAccount"
+            v-model="nameQuery"
+            type="text"
+            size="sm"
+            placeholder="Search by name"
+            aria-label="Search partners by name"
+            class="w-full shrink-0 md:w-60"
+            @keydown.esc="nameQuery = ''"
+          >
+            <template #prefix>
+              <span class="lucide-search size-4 text-ink-gray-6" aria-hidden="true" />
+            </template>
+            <template v-if="nameQuery" #suffix>
+              <Button variant="ghost" size="xs" icon="lucide-x" aria-label="Clear search" @click="nameQuery = ''" />
+            </template>
+          </TextInput>
+          <ScrollArea orientation="horizontal" class="-mx-5 min-w-0 md:mx-0 md:flex-1" viewport-class="px-5 md:px-0">
+            <div class="flex items-center gap-1.5">
               <div class="min-w-0 shrink-0">
-                <MultiSelect v-model="barCountries" :options="geoOptions" placeholder="Search countries" aria-label="Filter by country" variant="subtle" size="sm" class="max-w-[11.25rem]">
-                  <template #prefix>
-                    <span class="sentence-icon-globe size-4 shrink-0 text-ink-blue-6" aria-hidden="true" />
-                  </template>
+                <MultiSelect v-model="barCountries" :options="geoOptions" placeholder="Search countries" aria-label="Filter by country" variant="subtle" size="sm" class="w-40">
                   <template #summary>
                     <span class="text-ink-gray-8">{{ geoSummary ?? 'Any country' }}</span>
                   </template>
@@ -421,10 +486,7 @@ const feedbackToast = () =>
                 </MultiSelect>
               </div>
               <div class="min-w-0 shrink-0">
-                <MultiSelect v-model="barSegments" :options="segmentOptions" placeholder="Search industries" aria-label="Filter by industry" variant="subtle" size="sm" class="max-w-[11.25rem]">
-                  <template #prefix>
-                    <span class="sentence-icon-briefcase size-4 shrink-0 text-ink-amber-6" aria-hidden="true" />
-                  </template>
+                <MultiSelect v-model="barSegments" :options="segmentOptions" placeholder="Search industries" aria-label="Filter by industry" variant="subtle" size="sm" class="w-40">
                   <template #summary>
                     <span class="text-ink-gray-8">{{ segmentSummary ?? 'Any industry' }}</span>
                   </template>
@@ -440,20 +502,30 @@ const feedbackToast = () =>
                   <template #footer />
                 </MultiSelect>
               </div>
-            <div class="mx-1 h-4 shrink-0 border-l border-outline-gray-3 max-md:hidden" aria-hidden="true" />
-            <div class="shrink-0 max-md:order-first">
-              <PartnerFilter :fields="FILTER_FIELDS" :values="tagValues()" @set="setFilter" @clear="clearTags" />
+              <div class="mx-1 h-4 shrink-0 border-l border-outline-gray-3 max-md:hidden" aria-hidden="true" />
+              <div class="shrink-0 max-md:order-first">
+                <PartnerFilter :fields="FILTER_FIELDS" :values="filterValues" @set="setFilter" @clear="clearFilters" />
+              </div>
             </div>
-          </div>
-        </ScrollArea>
+          </ScrollArea>
+        </div>
+      </div>
+
+      <!-- Signed in: what the list holds, or, when it holds nothing, why and
+           the one way out. `min-h-7` so the line keeps its height whether or
+           not the ghost button shows. -->
+      <div v-if="hasAccount && isResults" class="mt-8 flex min-h-7 items-center gap-1">
+        <p class="text-p-base text-ink-gray-6">{{ resultLine }}</p>
+        <Button v-if="lineAction" variant="ghost" :label="lineAction.label" @click="lineAction.run" />
       </div>
 
       <PartnerList v-if="results.length" :class="isLanding || hasAccount ? 'mt-2' : 'mt-4'">
         <PartnerRow v-for="p in results" :key="p.id" :partner="p" :city-only="isResults && applied.countries.length === 1" />
       </PartnerList>
 
-      <!-- Nothing matched and nothing is one step away either. -->
-      <div v-else-if="emptied" class="flex flex-col items-center py-16 text-center">
+      <!-- Visitors: nothing matched and nothing is one step away either.
+           Signed in, the line above already says so. -->
+      <div v-else-if="emptied && !hasAccount" class="flex flex-col items-center py-16 text-center">
         <div class="rounded-full bg-surface-gray-2 p-3 text-ink-gray-5">
           <span class="lucide-building-2 size-6" aria-hidden="true" />
         </div>
@@ -461,16 +533,17 @@ const feedbackToast = () =>
         <Button variant="subtle" label="Talk to us" class="mt-5" @click="router.push('/contact')" />
       </div>
 
-      <!-- Partners one lifted filter away, when the list has narrowed to two
-           or fewer, closest first. -->
-      <div v-if="suggestions.length" :class="results.length ? 'mt-9' : 'mt-12'">
-        <!-- A rule between the matches and the suggestions: past it, the
-             list no longer answers the search. 36px above it plus the last
-             row's own padding is about 64px of air, matching the 64px below. -->
+      <!-- Below the list: name matches outside the filters while searching;
+           otherwise partners one lifted filter away, when the list has
+           narrowed to two or fewer, closest first. -->
+      <div v-if="more.length" :class="results.length ? 'mt-9' : 'mt-12'">
+        <!-- A rule between the matches and these: past it, the list no
+             longer answers the filters. 36px above it plus the last row's own
+             padding is about 64px of air, matching the 64px below. -->
         <hr v-if="results.length" class="mb-16 border-outline-gray-2" />
-        <h2 class="text-lg font-semibold text-ink-gray-9">More partners to consider</h2>
+        <h2 class="text-lg font-semibold text-ink-gray-9">{{ moreTitle }}</h2>
         <PartnerList class="mt-2">
-          <PartnerRow v-for="p in suggestions" :key="p.id" :partner="p" />
+          <PartnerRow v-for="p in more" :key="p.id" :partner="p" />
         </PartnerList>
       </div>
 
