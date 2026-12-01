@@ -370,6 +370,20 @@ const options = computed(() => [
     : []),
   ...(partnershipEvents.value.length ? [{ group: 'This partnership', options: partnershipEvents.value }] : []),
   ...(leadEvents.value.length ? [{ group: 'This lead', options: leadEvents.value }] : []),
+  // Project page designs, compared side by side, on any custom project.
+  ...(project.value?.service === 'custom'
+    ? [
+        {
+          group: 'Project page',
+          options: [
+            { label: 'Option 1: Cards', icon: store.quoteLayout === 'soft' ? 'lucide-check' : 'lucide-minus', onClick: () => store.setQuoteLayout('soft') },
+            { label: 'Option 2: List', icon: store.quoteLayout === 'row' ? 'lucide-check' : 'lucide-minus', onClick: () => store.setQuoteLayout('row') },
+            { label: 'Option 3: Old design', icon: store.quoteLayout === 'old' ? 'lucide-check' : 'lucide-minus', onClick: () => store.setQuoteLayout('old') },
+            { label: 'Option 4: Cards lite', icon: store.quoteLayout === 'lite' ? 'lucide-check' : 'lucide-minus', onClick: () => store.setQuoteLayout('lite') },
+          ],
+        },
+      ]
+    : []),
   // The partner's answer to a hire request, played from the business side.
   ...(project.value?.hire
     ? [

@@ -1,10 +1,12 @@
 <script setup>
 import { computed } from 'vue'
-import { Avatar, Button } from 'frappe-ui'
+import { Avatar, Button, Dropdown } from 'frappe-ui'
+import { ListCell, ListRow } from 'frappe-ui/list'
 import TierIcon from './TierIcon.vue'
 import { cityOf } from '../data/partners'
 import { logoFor } from '../data/logos'
 import { opticalLogoSize } from '../lib/opticalLogo'
+import { useConnectStore } from '../stores/connect'
 
 // One partner on a project's page: a quote, a firm you're waiting on, or a
 // suggestion. One outline-gray-2 hairline, 12px radius. Name over city and
@@ -53,13 +55,111 @@ const replyRoute = computed(() => {
 })
 
 const byKind = (kind) => props.actions.filter((a) => a.kind === kind)
+
+// Demo option 2: the one-row card. Firm, offer and actions on one line, no
+// note and no footer. The dismiss action shrinks to an icon, named by its
+// tooltip; Message stays, since it opens the conversation panel.
+const store = useConnectStore()
+const row = computed(() => store.quoteLayout === 'row')
+// Demo option 4, option 1 lite: the same card without the partner's note,
+// the rating, or the location icon.
+const lite = computed(() => store.quoteLayout === 'lite')
 </script>
 
 <template>
   <!-- Active while its conversation is open beside the list: it stays white
        and lifts, frappe-ui's active style (shadow-sm, as on the sidebar's
        current item), with a darker hairline. -->
+  <!-- Demo option 2: a row of `ProjectBids`' List, Gameplan's People list
+       anatomy (logo track, name over subtext, numbers right). Static: the
+       row isn't a link, its buttons are, so no `value` (that makes List
+       treat it as a button). Active while its conversation is open: List's
+       active fill, set here, with the rules either side hidden (index.css). -->
+  <ListRow v-if="row" class="!items-start py-6" :class="active && 'fc-row-active rounded-[10px] bg-surface-gray-3'">
+    <!-- A hire request out: the band across the row, above its cells. -->
+    <div v-if="$slots.band" class="col-span-full mb-3 overflow-hidden rounded-4">
+      <slot name="band" />
+    </div>
+    <ListCell>
+      <RouterLink
+        :to="{ name: 'partner', params: { id: partner.id } }"
+        class="fc-quote-logo"
+        tabindex="-1"
+        aria-hidden="true"
+      >
+        <Avatar
+          :image="logoFor(partner.id)"
+          :label="partner.name"
+          size="2xl"
+          shape="square"
+          class="fc-logo-avatar fc-logo-tint fc-logo-optical"
+          :style="logoSize ? { '--logo-w': `${logoSize.width}px`, '--logo-h': `${logoSize.height}px` } : null"
+        />
+      </RouterLink>
+    </ListCell>
+    <ListCell>
+      <div class="flex min-w-0 flex-1 flex-col gap-1">
+        <div class="flex h-5 min-w-0 items-center gap-2">
+          <RouterLink
+            :to="{ name: 'partner', params: { id: partner.id } }"
+            class="truncate text-base font-medium text-ink-gray-8 hover:underline"
+          >
+            {{ partner.name }}
+          </RouterLink>
+          <TierIcon :tier="partner.tier" />
+          <slot name="badges" />
+        </div>
+        <div class="flex min-w-0 items-center gap-x-3.5 whitespace-nowrap text-p-sm text-ink-gray-6">
+          <span class="truncate">{{ cityOf(partner) }}</span>
+          <slot name="meta" />
+        </div>
+        <!-- On a phone the offer has no column: it goes under the city. -->
+        <div class="flex items-center gap-2 text-p-sm text-ink-gray-6 sm:hidden">
+          <slot name="aside" />
+          <span v-if="weeks" class="whitespace-nowrap tabular-nums">· {{ weeks }} weeks</span>
+        </div>
+      </div>
+    </ListCell>
+    <ListCell class="justify-end max-sm:hidden">
+      <div class="flex flex-col items-end gap-1">
+        <slot name="aside" />
+        <span v-if="weeks" class="text-p-sm tabular-nums text-ink-gray-6">{{ weeks }} weeks</span>
+      </div>
+    </ListCell>
+    <!-- ••• holds the row's "no" (Not interested, Hide, Cancel request,
+         Restore), then Message as an icon, then the one labeled action.
+         All quiet. Top-aligned with the name: -mt-1 centers the 28px
+         buttons on its first line. -->
+    <ListCell class="-mt-1 justify-end gap-1 max-sm:col-start-2 max-sm:justify-start">
+      <Dropdown
+        v-if="byKind('dismiss').length"
+        :options="byKind('dismiss').map((a) => ({ label: a.label, icon: a.icon, onClick: () => a.onClick?.() }))"
+        align="end"
+      >
+        <Button variant="ghost" icon="lucide-ellipsis" :aria-label="`More for ${partner.name}`" />
+      </Dropdown>
+      <Button
+        v-for="a in byKind('secondary')"
+        :key="a.label"
+        variant="subtle"
+        :icon="a.icon"
+        :tooltip="a.label"
+        :aria-label="a.label"
+        :route="a.route"
+        @click="a.onClick?.()"
+      />
+      <Button
+        v-for="a in byKind('primary')"
+        :key="a.label"
+        class="ml-1"
+        variant="subtle"
+        :label="a.label"
+        @click="a.onClick?.()"
+      />
+    </ListCell>
+  </ListRow>
   <article
+    v-else
     class="rounded-5 border bg-surface-base transition-[box-shadow,border-color]"
     :class="[active ? 'border-outline-gray-3 shadow-sm' : 'border-outline-gray-2', $slots.band && 'overflow-hidden']"
   >
@@ -107,10 +207,10 @@ const byKind = (kind) => props.actions.filter((a) => a.kind === kind)
                The founding year is on the profile. -->
           <div class="mt-1 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-sm text-ink-gray-6">
             <span class="inline-flex items-center gap-1">
-              <span class="lucide-map-pin size-4 shrink-0" aria-hidden="true" />
+              <span v-if="!lite" class="lucide-map-pin size-4 shrink-0" aria-hidden="true" />
               {{ cityOf(partner) }}
             </span>
-            <span v-for="f in facts" :key="f.icon" class="inline-flex items-center gap-1">
+            <span v-for="f in lite ? [] : facts" :key="f.icon" class="inline-flex items-center gap-1">
               <span :class="f.icon" class="size-4 shrink-0" aria-hidden="true" />
               <span class="tabular-nums">{{ f.text }}</span>
               <span v-if="f.count">· {{ f.count }} {{ f.count === 1 ? 'review' : 'reviews' }}</span>
@@ -133,7 +233,7 @@ const byKind = (kind) => props.actions.filter((a) => a.kind === kind)
            Message, below, opens the thread as it is. -->
       <component
         :is="replyAction ? 'button' : 'RouterLink'"
-        v-if="noteLead && (replyAction || replyRoute)"
+        v-if="!lite && noteLead && (replyAction || replyRoute)"
         v-bind="replyAction ? { type: 'button' } : { to: replyRoute }"
         class="fc-quote-note -mx-3 mt-3.5 flex w-[calc(100%+1.5rem)] items-center gap-2 rounded-4 bg-surface-gray-1 px-3 py-2 text-left text-p-base text-ink-gray-6 transition-colors hover:bg-surface-gray-2 hover:text-ink-gray-7 focus-visible:focus-ring"
         :aria-label="`Reply to ${partner.name}'s quote`"
@@ -142,7 +242,7 @@ const byKind = (kind) => props.actions.filter((a) => a.kind === kind)
         <span class="min-w-0 flex-1">“{{ noteLead }}”</span>
         <span class="lucide-reply size-4 shrink-0" aria-hidden="true" />
       </component>
-      <p v-else-if="noteLead" class="fc-quote-note -mx-3 mt-3.5 rounded-4 bg-surface-gray-1 px-3 py-2 text-p-base text-ink-gray-6">“{{ noteLead }}”</p>
+      <p v-else-if="!lite && noteLead" class="fc-quote-note -mx-3 mt-3.5 rounded-4 bg-surface-gray-1 px-3 py-2 text-p-base text-ink-gray-6">“{{ noteLead }}”</p>
     </div>
     <!-- ⚠️ NOT INTERESTED ON THE LEFT, Message and Hire on the right: the
          way out sits across the card from the way in, so a hurried click

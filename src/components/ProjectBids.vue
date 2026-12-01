@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Badge, Button, Dropdown, ScrollArea, TabList, TabTrigger, Tabs, Tooltip, toast } from 'frappe-ui'
 import StageDot from './StageDot.vue'
 import PartnerCard from './PartnerCard.vue'
+import { List } from 'frappe-ui/list'
 import EmptyState from './EmptyState.vue'
 import SendRequirementsDialog from './SendRequirementsDialog.vue'
 import NotInterestedDialog from './NotInterestedDialog.vue'
@@ -56,6 +57,27 @@ const props = defineProps({
 const emit = defineEmits(['choose', 'message'])
 
 const store = useConnectStore()
+
+// Demo option 2 renders the partners as a frappe-ui List (Gameplan's People
+// list) instead of a stack of cards. Columns: logo, partner, quote, actions;
+// on a phone the quote moves under the name and the actions get their own
+// line under the firm.
+const asList = computed(() => store.quoteLayout === 'row')
+const LIST_COLUMNS = {
+  base: ['2.5rem', 'minmax(0,1fr)'],
+  sm: ['2.5rem', 'minmax(8rem,1fr)', '9rem', '10rem'],
+}
+const wrapIs = computed(() => (asList.value ? List : 'div'))
+const wrap = computed(() =>
+  asList.value
+    ? {
+        columns: LIST_COLUMNS,
+        divider: 'inset',
+        class: 'list-gap-3 -mx-3',
+        style: { '--list-row-padding-x': '0.75rem' },
+      }
+    : { class: 'space-y-4' },
+)
 
 const partnerOf = (id) => PARTNERS.find((p) => p.id === id) ?? null
 
@@ -542,16 +564,22 @@ const EMPTY = {
            in. On its own row under the tabs it read as left behind. -->
       <div class="sticky top-0 z-10 -mt-3 bg-surface-base pt-3">
         <Tabs v-model="view">
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2" :class="asList && 'border-b border-outline-gray-1'">
             <!-- On a phone the tabs are wider than the column: they scroll
                  sideways instead of running off the edge. -->
-            <ScrollArea orientation="horizontal" class="min-w-0">
-              <TabList variant="ghost" size="md" class="my-1">
+            <!-- Option 2: underline tabs, no status dots, the rule under the
+                 whole row (tabs and sort). No scroll wrapper there: it would
+                 clip the active underline, which hangs on that rule. -->
+            <component
+              :is="asList ? 'div' : ScrollArea"
+              v-bind="asList ? { class: 'min-w-0 self-end' } : { orientation: 'horizontal', class: 'min-w-0' }"
+            >
+              <TabList :variant="asList ? 'underline' : 'ghost'" size="md" :class="asList ? '!border-b-0' : 'my-1'">
                 <TabTrigger v-for="t in tabs" :key="t.key" :value="t.key" :label="t.label">
                   <!-- The dot each status's cards use, bare: in CRM's 16px box it
                        floated 4px clear of everything, so the tab read as having
                        a gap where an icon should be. -->
-                  <template #prefix>
+                  <template v-if="!asList" #prefix>
                     <span
                       class="size-2 shrink-0 rounded-full"
                       :class="TAB_DOT[t.key] ?? 'border border-outline-gray-4'"
@@ -560,13 +588,14 @@ const EMPTY = {
                   </template>
                   <!-- White on the active pill, which is the badge's own gray. -->
                   <template #suffix="{ active }">
-                    <Badge size="sm" theme="gray" class="tabular-nums" :class="active ? '!bg-surface-base' : ''" :label="String(t.count)" />
+                    <Badge size="sm" theme="gray" class="tabular-nums" :class="active && !asList ? '!bg-surface-base' : ''" :label="String(t.count)" />
                   </template>
                 </TabTrigger>
               </TabList>
-            </ScrollArea>
+            </component>
             <span class="flex-1" />
-            <Dropdown v-if="view === 'quoted' && visible.length > 1" :options="sortOptions" align="end" class="shrink-0">
+            <!-- No sort in option 2: the list keeps its default order. -->
+            <Dropdown v-if="view === 'quoted' && visible.length > 1 && !asList" :options="sortOptions" align="end" class="shrink-0">
               <Button variant="ghost" :label="sortLabel" icon-left="lucide-arrow-up-down" icon-right="lucide-chevron-down" />
             </Dropdown>
           </div>
@@ -579,7 +608,7 @@ const EMPTY = {
 
         <!-- Cards 16px apart (see `PartnerCard`). Quotes first, then the
              firms you're waiting on, suggestions, and declines last. -->
-        <div v-else-if="view === 'closed'" class="space-y-4">
+        <component :is="wrapIs" v-else-if="view === 'closed'" v-bind="wrap">
           <PartnerCard
             v-for="r in closedRows"
             :key="r.partnerId"
@@ -592,7 +621,7 @@ const EMPTY = {
               <span class="flex flex-col items-end gap-0.5">
                 <span class="inline-flex items-center gap-2 text-base text-ink-gray-7">
                   <StageDot :color="CLOSED_DOT[r.kind]" />
-                  {{ CLOSED_REASON[r.kind] }}<template v-if="r.declinedOn"> · {{ r.declinedOn }}</template>
+                  {{ CLOSED_REASON[r.kind] }}<template v-if="r.declinedOn && !asList"> · {{ r.declinedOn }}</template>
                 </span>
                 <!-- A declined hire gives the partner's reason in place of the
                      price: their words, in quotes, on one line. It opens the
@@ -601,16 +630,16 @@ const EMPTY = {
                 <button
                   v-if="r.reason"
                   type="button"
-                  class="max-w-56 truncate rounded-3 text-sm text-ink-gray-6 underline-offset-2 hover:text-ink-gray-8 hover:underline focus-visible:focus-ring"
+                  :class="asList ? 'max-w-full' : 'max-w-56'" class="truncate rounded-3 text-sm text-ink-gray-6 underline-offset-2 hover:text-ink-gray-8 hover:underline focus-visible:focus-ring"
                   @click="emit('message', { partnerId: r.partnerId, focus: r.lineId })"
                 >“{{ r.reason }}”</button>
                 <span v-else-if="r.price" class="text-sm tabular-nums text-ink-gray-6">{{ r.price }}</span>
               </span>
             </template>
           </PartnerCard>
-        </div>
+        </component>
 
-        <div v-else class="space-y-4">
+        <component :is="wrapIs" v-else v-bind="wrap">
           <PartnerCard
             v-for="row in visible"
             :key="row.partnerId"
@@ -625,7 +654,7 @@ const EMPTY = {
                  top says what sets it apart, and when the request lapses.
                  The other cards keep their full weight; the corner keeps
                  price over weeks, like theirs. -->
-            <template v-if="requested(row)" #band>
+            <template v-if="requested(row) && !asList" #band>
               <div class="flex items-center justify-between gap-3 bg-surface-blue-1 py-2 pl-4 pr-5">
                 <span class="inline-flex items-center gap-2 text-base font-medium text-ink-gray-7">
                   <StageDot color="bg-surface-blue-7" />Hire requested
@@ -637,6 +666,12 @@ const EMPTY = {
               <!-- In Closed, which no it was. -->
               <Badge v-if="isHidden(row.partnerId)" theme="gray" label="Hidden" />
               <Badge v-else-if="row.state === 'not-interested'" theme="gray" label="Not interested" />
+              <!-- Option 2 has no band: the request is a badge by the name,
+                   and the time left goes after the city. -->
+              <Badge v-else-if="asList && requested(row)" theme="blue" label="Hire requested" />
+            </template>
+            <template v-if="asList && requested(row)" #meta>
+              <span class="-ml-2 tabular-nums">· {{ hireDaysLeft }} {{ hireDaysLeft === 1 ? 'day' : 'days' }} left to reply</span>
             </template>
             <template #aside>
               <!-- ⚠️ A QUOTE FROM BEFORE THE REQUIREMENTS CHANGED gets a history
@@ -646,7 +681,7 @@ const EMPTY = {
                 <Tooltip v-if="row.stale" text="Quoted before your requirements changed">
                   <span tabindex="0" class="lucide-history size-4 shrink-0 rounded-3 text-ink-gray-5 focus-visible:focus-ring" aria-label="Quoted before your requirements changed" />
                 </Tooltip>
-                <span class="text-lg font-semibold tabular-nums text-ink-gray-7">{{ row.price }}</span>
+                <span class="tabular-nums" :class="asList ? 'text-base font-medium text-ink-gray-8' : 'text-lg font-semibold text-ink-gray-7'">{{ row.price }}</span>
               </span>
             </template>
           </PartnerCard>
@@ -703,7 +738,7 @@ const EMPTY = {
               </template>
             </PartnerCard>
           </template>
-        </div>
+        </component>
       </div>
     </template>
 
