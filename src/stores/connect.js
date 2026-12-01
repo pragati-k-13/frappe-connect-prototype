@@ -702,6 +702,18 @@ export const useConnectStore = defineStore('connect', {
       return PARTNERS.filter((p) => matches(p, c)).sort(byStories)
     },
 
+    // The signed-in partners page's name search, split by the filters:
+    // `inside` matches them, `outside` doesn't. The page lists both, so a
+    // filter never hides a partner someone typed the name of.
+    partnersNamed(state) {
+      const c = criteriaFrom(state)
+      return (query) => {
+        const q = query.trim().toLowerCase()
+        const named = q ? PARTNERS.filter((p) => p.name.toLowerCase().includes(q)).sort(byStories) : []
+        return { inside: named.filter((p) => matches(p, c)), outside: named.filter((p) => !matches(p, c)) }
+      }
+    },
+
     // Partner counts for the partners page's country and industry dropdowns,
     // as on main. Each skips its own dimension and nothing
     // else, so a row's number says how many picking it would ADD, and never

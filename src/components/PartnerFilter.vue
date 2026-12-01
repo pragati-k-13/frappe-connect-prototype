@@ -4,8 +4,12 @@
 //
 // Copied as Helpdesk builds it:
 //   trigger   a subtle "Filter" Button with the three-line filter icon; once
-//             anything is set, a white count chip grows out of it and a
-//             joined X clears every filter (0fr → 1fr grid, 200ms).
+//             any filter is set, a white count chip and a joined X grow
+//             out of it together (0fr → 1fr grid, 200ms). As Helpdesk's
+//             quick filters, country and industry are filters here too:
+//             counted, listed in the overview, cleared by the X and Clear
+//             all. They're set from their dropdowns, so Add filter skips
+//             them.
 //   popover   256px (Helpdesk's is 320px; four short fields need less), `rounded-6`, outline-gray-1 border, `shadow-xl`, in
 //             steps that slide like a navigation push:
 //               overview  "Filters" and one row per set filter ("Tier is
@@ -22,16 +26,17 @@ import { computed, ref } from 'vue'
 import { Button, Checkbox, Popover, ScrollArea, Tooltip } from 'frappe-ui'
 
 const props = defineProps({
-  // [{ key, label, icon, options: [{ label, value }], multiple }]
+  // [{ key, label, icon, options: [{ label, value }], multiple, quick }]
+  // `quick`: set from a dropdown beside the Filter, so not under Add filter.
   fields: { type: Array, required: true },
-  // { tier, apps, rating, reply }, as the store holds them.
+  // { countries, segments, tier, apps, rating, reply }, as the store holds them.
   values: { type: Object, required: true },
 })
 const emit = defineEmits(['set', 'clear'])
 
 const isSet = (f) => (f.multiple ? props.values[f.key]?.length > 0 : props.values[f.key] != null)
 const active = computed(() => props.fields.filter(isSet))
-const unset = computed(() => props.fields.filter((f) => !isSet(f)))
+const unset = computed(() => props.fields.filter((f) => !f.quick && !isSet(f)))
 const labelOf = (f, v) => f.options.find((o) => o.value === v)?.label ?? v
 // Helpdesk's summary: "<field> is <value>", "in" for several.
 const summary = (f) => {
@@ -106,7 +111,7 @@ const revealOnRowActivity =
         <Button label="Filter" :class="active.length ? 'rounded-e-none' : ''">
           <template #prefix>
             <!-- Helpdesk's filter icon on a 16×16 box (theirs is 16×17). -->
-            <svg class="size-4" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <svg class="size-4 text-ink-gray-6" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M2 4H14" stroke="currentColor" stroke-miterlimit="10" stroke-linecap="round" stroke-linejoin="round" />
               <path d="M4 8H12" stroke="currentColor" stroke-miterlimit="10" stroke-linecap="round" stroke-linejoin="round" />
               <path d="M6.5 12H9.5" stroke="currentColor" stroke-miterlimit="10" stroke-linecap="round" stroke-linejoin="round" />
