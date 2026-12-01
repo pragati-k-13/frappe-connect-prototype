@@ -4,7 +4,7 @@
   fill and one accent at 50%. Used like a lucide class: size with `size-*`,
   colour with `text-ink-*`. See README.md.
 */
-:where(.sentence-icon-globe, .sentence-icon-briefcase) {
+:where(.sentence-icon-globe, .sentence-icon-briefcase, .sentence-icon-apps) {
   display: block;
   flex-shrink: 0;
   width: 1em;
@@ -16,3 +16,4 @@
 }
 :where(.sentence-icon-globe) { mask-image: url('./globe.svg'); }
 :where(.sentence-icon-briefcase) { mask-image: url('./briefcase.svg'); }
+:where(.sentence-icon-apps) { mask-image: url('./apps.svg'); }

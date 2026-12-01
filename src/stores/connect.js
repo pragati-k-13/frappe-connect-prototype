@@ -294,6 +294,16 @@ export const useConnectStore = defineStore('connect', {
     // cards without note or rating) or 'box' (the list in a box). Set from the
     // Demo menu.
     quoteLayout: 'box',
+    // ⚠️ TEMPORARY (2026-12-01), for the header design review: which hero the
+    // signed-out partners page shows. Switched from the Demo menu, not cleared
+    // by `reset()`.
+    //   a  left, country and industry          (the shipped one)
+    //   b  centered, country and industry
+    //   c  centered, plus app
+    //   d  left, plus app, the column's full width
+    //   e  centered, one search field
+    //   f  the page before the hero: title, then search and filters in a row
+    heroVariant: 'a',
     partnerRole: 'owner',
     // Opens Firm settings on a tab from anywhere (the Leads page's alert);
     // ConnectShell owns the dialog and clears this when it closes.
