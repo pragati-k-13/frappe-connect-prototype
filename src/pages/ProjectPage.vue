@@ -157,10 +157,13 @@ const canReview = computed(() => Boolean(reviewable.value && project.value?.comp
 
 // ── The header ──────────────────────────────────────────────────────────────
 // Linear's project header, in frappe-ui: the app's mark above the title, then
-// a Properties row of pills and a Requirements row. ⚠️ ONLY THE PROJECT'S OWN
-// PROPERTIES ARE TINTED (budget, timeline, partner region — see
-// `assets/property-icons`); partner facts stay gray everywhere so the cards
-// keep matching the listing. Each pill edits its own value in place (below).
+// a Properties row of pills and a Requirements row. ⚠️ COLOUR IS A STATUS OR A
+// BRAND, NEVER WHICH PROPERTY IT IS (Linear's rule). Budget, timeline and
+// partner region are answers, not states, so their icons are lucide line icons
+// in ink-gray-6: the same icons the requirements dialog shows for them
+// (BriefSummary) and the quote cards' fact gray. The apps keep their logos. A property gets a colour
+// only once it has a real state to show. Each pill edits its own value in
+// place (below).
 // No stage chip: the tabs below already say where things stand.
 const appsOf = computed(() =>
   (project.value?.apps ?? []).map((v) => ({
@@ -617,10 +620,8 @@ const complete = () => {
                  The header's Requirements row opens the requirements. -->
             <header class="mb-14">
               <!-- The project's mark: the briefcase the sidebar gives every
-                   project, gray in a gray tile. Colour stays for the
-                   properties below, so it means one thing: a fact about the
-                   project. (It was the apps' logos, which the apps pill already
-                   shows.) -->
+                   project, gray in a gray tile. (It was the apps' logos, which
+                   the apps pill already shows.) -->
               <div class="flex size-9 items-center justify-center rounded-4 bg-surface-gray-2" aria-hidden="true">
                 <span class="lucide-briefcase-business size-5 text-ink-gray-5" />
               </div>
@@ -654,7 +655,7 @@ const complete = () => {
               </h1>
 
               <!-- One row, no labels: each pill says what it is by its value and
-                   tinted icon. The ••• at the end is the rest of the
+                   icon. The ••• at the end is the rest of the
                    requirements, the way Linear ends its properties row. -->
               <div class="-ml-2 mt-2 flex flex-wrap items-center gap-1">
                     <!-- The app stack, shared by the picker's trigger and the plain fact. -->
@@ -685,7 +686,7 @@ const complete = () => {
                         {{ appLabel }}
                       </span>
                     </template>
-                    <template v-for="t in [{ key: 'budget', icon: 'property-icon-wallet text-ink-green-6' }, { key: 'timeline', icon: 'property-icon-calendar text-ink-blue-6' }]" :key="t.key">
+                    <template v-for="t in [{ key: 'budget', icon: 'lucide-wallet text-ink-gray-6' }, { key: 'timeline', icon: 'lucide-calendar text-ink-gray-6' }]" :key="t.key">
                       <template v-if="headerProps[t.key]">
                         <Select
                           v-if="canEdit"
@@ -713,12 +714,12 @@ const complete = () => {
                     <PartnerRegionSelect v-if="canEdit" v-model="geoDraft" v-model:open="geoOpen" :locked="pickerLock">
                       <template #trigger="{ open, setOpen }">
                         <Button variant="ghost" :label="headerProps.region" :class="open ? '!bg-surface-gray-3' : ''" @click="setOpen(!open)">
-                          <template #prefix><span class="property-icon-globe size-4 text-ink-violet-6" aria-hidden="true" /></template>
+                          <template #prefix><span class="lucide-globe size-4 text-ink-gray-6" aria-hidden="true" /></template>
                         </Button>
                       </template>
                     </PartnerRegionSelect>
                     <span v-else class="inline-flex h-7 items-center gap-1.5 px-2 text-base text-ink-gray-8">
-                      <span class="property-icon-globe size-4 text-ink-violet-6" aria-hidden="true" />
+                      <span class="lucide-globe size-4 text-ink-gray-6" aria-hidden="true" />
                       {{ headerProps.region }}
                     </span>
                 <Tooltip v-if="brief" text="All requirements">
