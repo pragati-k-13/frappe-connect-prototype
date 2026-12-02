@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Alert, Avatar, Button, Dialog, Dropdown, MultiSelect, ScrollArea, Select, Tooltip, toast } from 'frappe-ui'
 import ConnectShell from '../components/ConnectShell.vue'
+// Demo option 3: main's page, kept whole for comparison. See the Demo menu.
+import ProjectPageOld from './ProjectPageOld.vue'
 import BriefDetailsDialog from '../components/BriefDetailsDialog.vue'
 import HirePartnerDialog from '../components/HirePartnerDialog.vue'
 import NewProjectDialog from '../components/NewProjectDialog.vue'
@@ -578,7 +580,9 @@ const complete = () => {
 <template>
   <!-- `flush`, because the rail is part of the CHROME rather than a card in the
        page: it runs the full height beside the content with its own scroll. -->
+  <ProjectPageOld v-if="store.quoteLayout === 'old'" />
   <ConnectShell
+    v-else
     flush
     :root-label="store.projectListInRail ? 'All projects' : (project?.name ?? 'Project')"
     root-to="/connect/projects"
@@ -618,7 +622,9 @@ const complete = () => {
             <!-- ⚠️ THE PAGE'S ANCHOR: the project's name, large, with what was
                  asked for as an icon and a word or two each. Everything else
                  The header's Requirements row opens the requirements. -->
-            <header class="mb-14">
+            <!-- Demo option 5: the boxed quotes sit closer to the header; the
+                 box's border already separates them. -->
+            <header :class="store.quoteLayout === 'box' && !project?.partnerId ? 'mb-10' : 'mb-14'">
               <!-- The project's mark: the briefcase the sidebar gives every
                    project, gray in a gray tile. (It was the apps' logos, which
                    the apps pill already shows.) -->

@@ -188,15 +188,18 @@ button:hover .fc-logo-stack {
 button:hover .fc-logo-stack > span {
   background-color: var(--surface-gray-4);
 }
-/* Partner logos on the quote cards: a tile lighter than gray-1, so the mark has a
-   ground without the box reading as a grey square. */
+/* Partner logos on the quote cards and the conversation panel: a
+   surface-gray-1 tile in every Demo option. */
 .fc-logo-tint {
-  background-color: color-mix(in srgb, var(--surface-gray-1) 75%, white);
+  background-color: var(--surface-gray-1);
 }
 /* Dark: a dark surface tile, so the logos sit in the page instead of as a
    column of light squares. */
 [data-theme='dark'] .fc-logo-avatar {
   background-color: var(--surface-gray-2);
+}
+[data-theme='dark'] .fc-logo-avatar.fc-logo-tint {
+  background-color: var(--surface-gray-1);
 }
 
 /* Partner listing rows.
@@ -219,6 +222,20 @@ button:hover .fc-logo-stack > span {
    shifts when the rule above appears or disappears on hover. */
 .fc-partner-row:last-child > .fc-partner-row-body {
   border-bottom-color: transparent;
+}
+
+/* Option 2's rules run the column's full width, the same length as the tab
+   rule above them, while the row content keeps List's 12px inset. */
+.fc-quote-list [data-slot='list-divider'] {
+  margin-inline: calc(var(--list-row-padding-x, 0px) * -1);
+}
+
+/* Demo option 2's quote List: its rows are static, so List doesn't track the
+   active one. The row whose conversation is open hides the rules touching
+   its fill, as List does for an active row. */
+[data-slot='list-row'] + [data-slot='list-row'].fc-row-active > [data-slot='list-divider'],
+[data-slot='list-row'].fc-row-active + [data-slot='list-row'] > [data-slot='list-divider'] {
+  opacity: 0;
 }
 
 /* The directory's rows (`PartnerRow`, in frappe-ui's List). List hides the two
