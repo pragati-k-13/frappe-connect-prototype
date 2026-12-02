@@ -224,6 +224,12 @@ button:hover .fc-logo-stack > span {
   border-bottom-color: transparent;
 }
 
+/* Option 2's rules run the column's full width, the same length as the tab
+   rule above them, while the row content keeps List's 12px inset. */
+.fc-quote-list [data-slot='list-divider'] {
+  margin-inline: calc(var(--list-row-padding-x, 0px) * -1);
+}
+
 /* Demo option 2's quote List: its rows are static, so List doesn't track the
    active one. The row whose conversation is open hides the rules touching
    its fill, as List does for an active row. */

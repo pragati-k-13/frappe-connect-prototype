@@ -290,8 +290,9 @@ export const useConnectStore = defineStore('connect', {
     //   partnershipState  one of PARTNERSHIP_STATES; Bronze and up only
     partnerTier: 'bronze-up',
     // The project page's design while options are compared: 'soft' (the
-    // current cards), 'row' (the list), 'old' (main's page) or 'lite' (the
-    // cards without note or rating). Set from the Demo menu.
+    // current cards), 'row' (the list), 'old' (main's page), 'lite' (the
+    // cards without note or rating) or 'box' (the list in a box). Set from the
+    // Demo menu.
     quoteLayout: 'soft',
     partnerRole: 'owner',
     // Opens Firm settings on a tab from anywhere (the Leads page's alert);

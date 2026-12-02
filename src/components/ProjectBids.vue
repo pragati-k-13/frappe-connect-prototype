@@ -62,19 +62,27 @@ const store = useConnectStore()
 // list) instead of a stack of cards. Columns: logo, partner, quote, actions;
 // on a phone the quote moves under the name and the actions get their own
 // line under the firm.
-const asList = computed(() => store.quoteLayout === 'row')
+const asList = computed(() => ['row', 'box'].includes(store.quoteLayout))
+// Demo option 5: option 2's list in a box, built from two parts so the tabs
+// can stay sticky: the tab bar is the box's lid (top border and corners), the
+// rows its body (sides, bottom and corners, clipped with overflow-clip).
+const boxed = computed(() => store.quoteLayout === 'box')
 const LIST_COLUMNS = {
   base: ['2.5rem', 'minmax(0,1fr)'],
-  sm: ['2.5rem', 'minmax(8rem,1fr)', '9rem', '10rem'],
+  // The partner column stops at 16rem, so the quote sits near the name and
+  // the free space goes before the actions.
+  sm: ['2.5rem', 'minmax(8rem,16rem)', '9rem', 'minmax(10rem,1fr)'],
 }
 const wrapIs = computed(() => (asList.value ? List : 'div'))
 const wrap = computed(() =>
   asList.value
     ? {
         columns: LIST_COLUMNS,
-        divider: 'inset',
-        class: 'list-gap-3 -mx-3',
-        style: { '--list-row-padding-x': '0.75rem' },
+        // In the box, List's own row style: rows 8px inside it, rules from
+        // the name in, a rounded fill. Unboxed, rules run the column's width.
+        divider: boxed.value ? 'inset' : 'full',
+        class: boxed.value ? 'list-gap-3' : 'fc-quote-list list-gap-3',
+        style: { '--list-row-padding-x': boxed.value ? '0.5rem' : '0.75rem' },
       }
     : { class: 'space-y-4' },
 )
@@ -514,7 +522,7 @@ const CLOSED_REASON = { passed: 'You passed', hidden: 'Hidden', declined: 'Decli
 const CLOSED_DOT = { passed: STATUS.passed.dot, hidden: STATUS.passed.dot, declined: STATUS.declined.dot, 'hire-declined': STATUS.declined.dot }
 const closedActions = (r) =>
   [
-    !['declined', 'hire-declined'].includes(r.kind) && { kind: 'dismiss', label: 'Restore', icon: 'lucide-rotate-ccw', onClick: () => restore(r) },
+    !['declined', 'hire-declined'].includes(r.kind) && { kind: 'dismiss', label: 'Restore', icon: 'lucide-rotate-ccw', inline: true, onClick: () => restore(r) },
     messageAction(r),
   ].filter(Boolean)
 // One toast for every Restore on these cards: where the firm went back to.
@@ -564,7 +572,10 @@ const EMPTY = {
            in. On its own row under the tabs it read as left behind. -->
       <div class="sticky top-0 z-10 -mt-3 bg-surface-base pt-3">
         <Tabs v-model="view">
-          <div class="flex items-center gap-2" :class="asList && 'border-b border-outline-gray-1'">
+          <div
+            class="flex items-center gap-2"
+            :class="[asList && 'border-b border-outline-gray-1', boxed && 'rounded-t-6 border-x border-t px-4 max-sm:px-3']"
+          >
             <!-- On a phone the tabs are wider than the column: they scroll
                  sideways instead of running off the edge. -->
             <!-- Option 2: underline tabs, no status dots, the rule under the
@@ -574,7 +585,7 @@ const EMPTY = {
               :is="asList ? 'div' : ScrollArea"
               v-bind="asList ? { class: 'min-w-0 self-end' } : { orientation: 'horizontal', class: 'min-w-0' }"
             >
-              <TabList :variant="asList ? 'underline' : 'ghost'" size="md" :class="asList ? '!border-b-0' : 'my-1'">
+              <TabList :variant="asList ? 'underline' : 'ghost'" size="md" :class="[asList ? '!border-b-0' : 'my-1', boxed && 'py-2 max-sm:!gap-4']">
                 <TabTrigger v-for="t in tabs" :key="t.key" :value="t.key" :label="t.label">
                   <!-- The dot each status's cards use, bare: in CRM's 16px box it
                        floated 4px clear of everything, so the tab read as having
@@ -603,8 +614,9 @@ const EMPTY = {
       </div>
 
 
-      <div class="mt-4">
-        <EmptyState v-if="!visible.length && !visibleOthers.length && !visibleRecommended.length" ref="emptyEl" :style="{ minHeight: emptyH }" dashed :icon="(EMPTY[view] ?? EMPTY.quoted).icon" :title="(EMPTY[view] ?? EMPTY.quoted).title" />
+      <!-- Option 2: the first row's own 24px top padding is the gap. -->
+      <div :class="[asList ? 'mt-0' : 'mt-4', boxed && 'overflow-clip rounded-b-6 border-x border-b border-outline-gray-1 p-2']">
+        <EmptyState v-if="!visible.length && !visibleOthers.length && !visibleRecommended.length" ref="emptyEl" :style="{ minHeight: emptyH }" :dashed="!boxed" :icon="(EMPTY[view] ?? EMPTY.quoted).icon" :title="(EMPTY[view] ?? EMPTY.quoted).title" />
 
         <!-- Cards 16px apart (see `PartnerCard`). Quotes first, then the
              firms you're waiting on, suggestions, and declines last. -->
@@ -616,9 +628,10 @@ const EMPTY = {
             :partner="r.partner"
             :active="activeId === r.partnerId"
             :actions="closedActions(r)"
+            :status-column="asList"
           >
             <template #aside>
-              <span class="flex flex-col items-end gap-0.5">
+              <span class="flex flex-col gap-0.5" :class="asList ? 'items-start' : 'items-end'">
                 <span class="inline-flex items-center gap-2 text-base text-ink-gray-7">
                   <StageDot :color="CLOSED_DOT[r.kind]" />
                   {{ CLOSED_REASON[r.kind] }}<template v-if="r.declinedOn && !asList"> · {{ r.declinedOn }}</template>
@@ -630,10 +643,10 @@ const EMPTY = {
                 <button
                   v-if="r.reason"
                   type="button"
-                  :class="asList ? 'max-w-full' : 'max-w-56'" class="truncate rounded-3 text-sm text-ink-gray-6 underline-offset-2 hover:text-ink-gray-8 hover:underline focus-visible:focus-ring"
+                  :class="asList ? 'max-w-full pl-6' : 'max-w-56'" class="truncate rounded-3 text-sm text-ink-gray-6 underline-offset-2 hover:text-ink-gray-8 hover:underline focus-visible:focus-ring"
                   @click="emit('message', { partnerId: r.partnerId, focus: r.lineId })"
                 >“{{ r.reason }}”</button>
-                <span v-else-if="r.price" class="text-sm tabular-nums text-ink-gray-6">{{ r.price }}</span>
+                <span v-else-if="r.price" class="text-sm tabular-nums text-ink-gray-6" :class="asList && 'pl-6'">{{ r.price }}</span>
               </span>
             </template>
           </PartnerCard>

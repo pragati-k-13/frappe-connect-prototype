@@ -622,7 +622,9 @@ const complete = () => {
             <!-- ⚠️ THE PAGE'S ANCHOR: the project's name, large, with what was
                  asked for as an icon and a word or two each. Everything else
                  The header's Requirements row opens the requirements. -->
-            <header class="mb-14">
+            <!-- Demo option 5: the boxed quotes sit closer to the header; the
+                 box's border already separates them. -->
+            <header :class="store.quoteLayout === 'box' && !project?.partnerId ? 'mb-10' : 'mb-14'">
               <!-- The project's mark: the briefcase the sidebar gives every
                    project, gray in a gray tile. (It was the apps' logos, which
                    the apps pill already shows.) -->

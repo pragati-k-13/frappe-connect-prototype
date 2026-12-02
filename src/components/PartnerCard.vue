@@ -20,6 +20,9 @@ const props = defineProps({
   partner: { type: Object, required: true },
   // Weeks quoted, when there is a quote.
   weeks: { type: Number, default: null },
+  // In the list options, a status column (Closed) reads left-aligned, dots
+  // in a line; a quote column stays right-aligned for the figures.
+  statusColumn: { type: Boolean, default: false },
   note: { type: String, default: '' },
   actions: { type: Array, default: () => [] },
   // Its conversation is open in the project page's panel.
@@ -60,7 +63,7 @@ const byKind = (kind) => props.actions.filter((a) => a.kind === kind)
 // note and no footer. The dismiss action shrinks to an icon, named by its
 // tooltip; Message stays, since it opens the conversation panel.
 const store = useConnectStore()
-const row = computed(() => store.quoteLayout === 'row')
+const row = computed(() => ['row', 'box'].includes(store.quoteLayout))
 // Demo option 4, option 1 lite: the same card without the partner's note,
 // the rating, or the location icon.
 const lite = computed(() => store.quoteLayout === 'lite')
@@ -120,8 +123,8 @@ const lite = computed(() => store.quoteLayout === 'lite')
         </div>
       </div>
     </ListCell>
-    <ListCell class="justify-end max-sm:hidden">
-      <div class="flex flex-col items-end gap-1">
+    <ListCell class="max-sm:hidden" :class="statusColumn ? 'justify-start' : 'justify-end'">
+      <div class="flex flex-col gap-1 whitespace-nowrap" :class="statusColumn ? 'items-start' : 'items-end'">
         <slot name="aside" />
         <span v-if="weeks" class="text-p-sm tabular-nums text-ink-gray-6">{{ weeks }} weeks</span>
       </div>
@@ -132,12 +135,23 @@ const lite = computed(() => store.quoteLayout === 'lite')
          buttons on its first line. -->
     <ListCell class="-mt-1 justify-end gap-1 max-sm:col-start-2 max-sm:justify-start">
       <Dropdown
-        v-if="byKind('dismiss').length"
-        :options="byKind('dismiss').map((a) => ({ label: a.label, icon: a.icon, onClick: () => a.onClick?.() }))"
+        v-if="byKind('dismiss').some((a) => !a.inline)"
+        :options="byKind('dismiss').filter((a) => !a.inline).map((a) => ({ label: a.label, icon: a.icon, onClick: () => a.onClick?.() }))"
         align="end"
       >
         <Button variant="ghost" icon="lucide-ellipsis" :aria-label="`More for ${partner.name}`" />
       </Dropdown>
+      <!-- `inline` actions skip the menu: Restore on Closed, an icon beside
+           Message, since it is the row's one action there. -->
+      <Button
+        v-for="a in byKind('dismiss').filter((a) => a.inline)"
+        :key="a.label"
+        variant="subtle"
+        :icon="a.icon"
+        :tooltip="a.label"
+        :aria-label="a.label"
+        @click="a.onClick?.()"
+      />
       <Button
         v-for="a in byKind('secondary')"
         :key="a.label"
