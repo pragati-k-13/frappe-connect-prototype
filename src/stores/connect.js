@@ -293,7 +293,7 @@ export const useConnectStore = defineStore('connect', {
     // current cards), 'row' (the list), 'old' (main's page), 'lite' (the
     // cards without note or rating) or 'box' (the list in a box). Set from the
     // Demo menu.
-    quoteLayout: 'soft',
+    quoteLayout: 'box',
     partnerRole: 'owner',
     // Opens Firm settings on a tab from anywhere (the Leads page's alert);
     // ConnectShell owns the dialog and clears this when it closes.
