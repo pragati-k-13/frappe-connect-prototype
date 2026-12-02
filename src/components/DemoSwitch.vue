@@ -94,6 +94,15 @@ function setAccount(account) {
   store.demoAccount(account)
 }
 
+const HERO_VARIANTS = [
+  { value: 'a', label: 'A · Left' },
+  { value: 'b', label: 'B · Centered' },
+  { value: 'c', label: 'C · Centered, with app' },
+  { value: 'd', label: 'D · Left, three fields' },
+  { value: 'e', label: 'E · One search field' },
+  { value: 'f', label: 'F · Title and filters' },
+]
+
 // Frappe Cloud's convention for a radio-style menu group: check on the active
 // option, minus on the rest.
 const check = (role) => (store.role === role ? 'lucide-check' : 'lucide-minus')
@@ -327,6 +336,24 @@ const options = computed(() => [
               onClick: () => setAccount('client'),
             },
           ],
+        },
+      ]
+    : []),
+  // ⚠️ TEMPORARY (2026-12-01): the header design review's six headers, on the
+  // signed-out partners page only. Picking one opens the landing, where the
+  // hero is.
+  ...(store.role === 'business' && !store.signedIn && ['results', 'partner-search'].includes(route.name)
+    ? [
+        {
+          group: 'Partners header',
+          options: HERO_VARIANTS.map((v) => ({
+            label: v.label,
+            icon: store.heroVariant === v.value ? 'lucide-check' : 'lucide-minus',
+            onClick: () => {
+              store.heroVariant = v.value
+              router.push('/connect/partners')
+            },
+          })),
         },
       ]
     : []),

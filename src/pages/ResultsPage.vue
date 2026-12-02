@@ -36,6 +36,21 @@ const hasAccount = computed(() => store.signedIn || store.role === 'partner')
 const isResults = computed(() => route.name === 'partner-search')
 const isLanding = computed(() => !isResults.value && !hasAccount.value)
 
+// ⚠️ TEMPORARY (2026-12-01): the header design review's six headers, picked
+// from the Demo menu (`store.heroVariant`, which lists them). F is the page
+// before the hero (dae5ef8): a title, then a name search and the filters in
+// one row over the list, applying as you pick, on the landing and the
+// results view alike.
+const variant = computed(() => store.heroVariant)
+const centered = computed(() => ['b', 'c', 'e'].includes(variant.value))
+const withApp = computed(() => ['c', 'd'].includes(variant.value))
+const oneField = computed(() => variant.value === 'e')
+const oldPage = computed(() => !hasAccount.value && variant.value === 'f')
+const showHero = computed(() => isLanding.value && !oldPage.value)
+const live = computed(() => isResults.value || oldPage.value)
+// F's name search, on this page only: not in the URL.
+const oldNameQuery = ref('')
+
 // ── What can be picked ──────────────────────────────────────────────────────
 // Countries that have partners, for the signed-in pre-fill. Every country the
 // directory lists is pickable, at 0 where nobody is, so the URL accepts them
@@ -129,12 +144,12 @@ function openSignedIn() {
 
 // ── Country and industry ────────────────────────────────────────────────────
 // On the landing they edit a draft; in the results view, the URL.
-const draft = ref({ countries: [], segments: [] })
+const draft = ref({ countries: [], segments: [], apps: [] })
 const applied = computed(() => ({
   countries: store.filters.countries,
   segments: store.answers.segments,
 }))
-const picked = computed(() => (isResults.value ? applied.value : draft.value))
+const picked = computed(() => (live.value ? applied.value : draft.value))
 
 const search = (patch, how = 'push') =>
   router[how]({
@@ -148,6 +163,12 @@ const search = (patch, how = 'push') =>
 // changes on the results view never animate. Without View Transitions it's
 // the plain switch.
 const find = () => {
+  if (oneField.value) {
+    const q = parseQuery(queryText.value)
+    const found = q.countries.length || q.segments.length || q.apps.length
+    if (queryText.value.trim() && !found) return (noMatch.value = true)
+    draft.value = q
+  }
   const go = () => search({ ...draft.value })
   if (isResults.value || !document.startViewTransition) return go()
   document.startViewTransition(async () => {
@@ -164,7 +185,7 @@ const barCountries = computed({
   get: () => picked.value.countries,
   set: (v) => {
     const value = v ?? []
-    if (isResults.value) search({ countries: value })
+    if (live.value) search({ countries: value })
     else draft.value = { ...draft.value, countries: value }
   },
 })
@@ -172,10 +193,50 @@ const barSegments = computed({
   get: () => picked.value.segments,
   set: (v) => {
     const value = v ?? []
-    if (isResults.value) search({ segments: value })
+    if (live.value) search({ segments: value })
     else draft.value = { ...draft.value, segments: value }
   },
 })
+// The third field (C and D): which app the partner works with. A draft
+// like the other two.
+const barApps = computed({
+  get: () => draft.value.apps,
+  set: (v) => (draft.value = { ...draft.value, apps: v ?? [] }),
+})
+const appOptions = computed(() =>
+  APPS.map((a) => ({ label: a.label, value: a.value, count: PARTNERS.filter((p) => p.apps?.includes(a.value)).length })),
+)
+const appSummary = computed(() => {
+  const chosen = draft.value.apps
+  if (!chosen.length) return null
+  if (chosen.length === 1) return APPS.find((a) => a.value === chosen[0])?.label
+  return `${chosen.length} apps`
+})
+
+// The one field (E). What's typed is matched, as whole words, against every
+// country, segment and app name, longest first, and each match is taken out
+// of the text so "Papua New Guinea" isn't also Guinea. Text that names none
+// of them doesn't search: the field says so instead.
+const queryText = ref('')
+const noMatch = ref(false)
+watch(queryText, () => (noMatch.value = false))
+const escape = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const parseQuery = (text) => {
+  let rest = ` ${text.toLowerCase()} `
+  const take = (name) => {
+    const re = new RegExp(`(^|[^a-z])${escape(name.toLowerCase())}(?=[^a-z]|$)`)
+    if (!re.test(rest)) return false
+    rest = rest.replace(re, '$1 ')
+    return true
+  }
+  const byLength = (names) => [...names].sort((a, b) => b.length - a.length)
+  return {
+    countries: byLength(ALL_COUNTRIES).filter(take),
+    segments: byLength(SEGMENTS).filter(take),
+    apps: APPS.filter((a) => take(a.label)).map((a) => a.value),
+  }
+}
+
 // Most partners first, alphabetical among equals. Ticking a country moves no
 // count in its own list (the counts skip the location), so it never reshuffles
 // while open.
@@ -230,7 +291,8 @@ const SUGGESTIONS = [
 const barFade = ref(false)
 const useSuggestion = (s) => {
   barFade.value = true
-  draft.value = { countries: s.countries, segments: s.segments }
+  draft.value = { countries: s.countries, segments: s.segments, apps: [] }
+  queryText.value = s.label
   setTimeout(() => {
     find()
     barFade.value = false
@@ -287,7 +349,11 @@ const searching = computed(() => !!nameQuery.value.trim())
 const named = computed(() => (searching.value ? store.partnersNamed(nameQuery.value) : null))
 
 // ── The list ────────────────────────────────────────────────────────────────
-const results = computed(() => named.value?.inside ?? store.results)
+const results = computed(() => {
+  const list = named.value?.inside ?? store.results
+  const q = oldPage.value ? oldNameQuery.value.trim().toLowerCase() : ''
+  return q ? list.filter((p) => p.name.toLowerCase().includes(q)) : list
+})
 // Below the list: while searching, name matches outside the filters;
 // otherwise partners one lifted filter away, as one list in the store's
 // group order. Each row's city and industries already show what differs, so
@@ -329,16 +395,16 @@ const feedbackToast = () =>
 </script>
 
 <template>
-  <ConnectShell :hero="!hasAccount" :hero-passed="isLanding ? barPassed : null" saved>
+  <ConnectShell :hero="!hasAccount" :hero-passed="showHero ? barPassed : null" saved>
     <!-- ── The hero (landing only) ──────────────────────────────────────
          A headline over a gray box holding two dropdown fields, location and
          industry, and the search button. The fields are BarField
          (frappe-ui's subtle field states minus the focus border) over
          MultiSelect. Below `md` they stack in the box and the button takes
          its label. -->
-    <section v-if="isLanding">
-      <div class="fc-page-list relative pb-12 pt-8 md:pb-16 md:pt-16">
-        <h1 class="text-6xl font-semibold text-ink-gray-9">Work with certified Frappe Partners</h1>
+    <section v-if="showHero">
+      <div class="fc-page-list relative pb-12 pt-8 md:pt-16">
+        <h1 class="text-6xl font-semibold text-ink-gray-8" :class="centered && 'text-center'">Work with certified Frappe Partners</h1>
         <!-- 576px (`max-w-xl`), not the column's 800: a shorter shape under the
              headline and above the full-width list, so the page doesn't read
              as one block. Each field still fits "United Arab Emirates". -->
@@ -346,9 +412,30 @@ const feedbackToast = () =>
              narrow window. Below that the two fields stack in the box with a
              rule between them, and the labeled button sits under the box,
              not in it. -->
-        <div ref="barEl" class="fc-bar mt-4 flex flex-col rounded-6 bg-surface-gray-2 p-1 sm:max-w-xl sm:flex-row sm:items-center">
+        <div
+          ref="barEl"
+          class="fc-bar mt-4 flex rounded-6 bg-surface-gray-2 p-1 sm:flex-row sm:items-center"
+          :class="[
+            oneField ? 'flex-row items-center' : 'flex-col',
+            variant === 'c' ? 'sm:max-w-2xl' : variant === 'd' ? '' : 'sm:max-w-xl',
+            centered && 'mx-auto',
+          ]"
+        >
           <!-- frappe-ui puts no class on MultiSelect's root when a #trigger is
                passed, so this wrapper takes the flex share. -->
+          <!-- E: one field. Matched on Enter or the button (`parseQuery`). -->
+          <label v-if="oneField" class="flex h-8 min-w-0 flex-1 items-center gap-2 px-2.5">
+            <span class="lucide-search size-4 shrink-0 text-ink-gray-5" aria-hidden="true" />
+            <input
+              v-model="queryText"
+              type="text"
+              placeholder="Search by country, industry or app"
+              aria-label="Search partners"
+              class="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-base text-ink-gray-8 placeholder-ink-gray-4 focus:outline-none focus:ring-0"
+              @keydown.enter="find"
+            />
+          </label>
+          <template v-else>
           <div class="fc-bar-slot min-w-0 sm:flex-1">
             <MultiSelect v-model="barCountries" :options="geoOptions" placeholder="Search countries" aria-label="Countries">
               <template #trigger="{ open }">
@@ -392,6 +479,25 @@ const feedbackToast = () =>
               </template>
             </MultiSelect>
           </div>
+          <template v-if="withApp">
+            <div class="fc-bar-sep mx-2.5 shrink-0 border-t border-outline-gray-3 sm:mx-0 sm:h-4 sm:border-l sm:border-t-0" aria-hidden="true" />
+            <div class="fc-bar-slot min-w-0 sm:flex-1">
+              <MultiSelect v-model="barApps" :options="appOptions" placeholder="Search apps" aria-label="Apps">
+                <template #trigger="{ open }">
+                  <BarField :label="appSummary ?? 'Any app'" :open="open" :fade="barFade" icon="sentence-icon-apps" tint="text-ink-violet-6" />
+                </template>
+                <template #item-suffix="{ item }">
+                  <span class="tabular-nums text-ink-gray-5">{{ item.count }}</span>
+                </template>
+                <template #footer="{ selectedOptions, clear }">
+                  <div v-if="selectedOptions.length" class="flex border-t border-outline-gray-1 px-2 py-1.5">
+                    <Button variant="ghost" size="sm" label="Clear all" @click="clear" />
+                  </div>
+                </template>
+              </MultiSelect>
+            </div>
+          </template>
+          </template>
           <!-- frappe-ui's `md` icon Button, 32px like the fields, 4px in from
                the box's edge like them. Named in a tooltip. -->
           <Tooltip text="Find partners">
@@ -405,7 +511,8 @@ const feedbackToast = () =>
              the page's usual subtle: gray right under the gray box read as
              a second row of fields. `trending-up`: these are what people
              search for, not ideas. -->
-        <div class="mt-3 flex flex-wrap gap-2">
+        <p v-if="oneField && noMatch" class="mt-3 text-center text-p-sm text-ink-gray-6">No country, industry or app by that name</p>
+        <div v-else class="mt-3 flex flex-wrap gap-2" :class="centered && 'justify-center'">
           <Button
             v-for="s in SUGGESTIONS"
             :key="s.label"
@@ -419,7 +526,7 @@ const feedbackToast = () =>
       </div>
     </section>
 
-    <div class="fc-page-list pb-10" :class="isLanding ? 'pt-12' : hasAccount ? 'pt-5' : 'pt-6'">
+    <div class="fc-page-list pb-10" :class="hasAccount ? 'pt-5' : 'pt-6'">
       <!-- Signed out, the title and its count anchor the page (the website bar
            has no page title), then the filters under it. "Certified" carries
            the hero's promise onto the list it leads to.
@@ -427,11 +534,51 @@ const feedbackToast = () =>
            for, the visitors' hero line one step smaller; then the toolbar,
            then one line saying what the list holds. The count sits under the
            filters, not in a title above them, because the filters change it. -->
-      <div class="flex flex-col" :class="hasAccount ? 'gap-3' : 'gap-4'">
+      <!-- F: the page before the hero. Title, then one row: name search
+           taking the slack, country and industry at 160px, the Filter. -->
+      <template v-if="oldPage">
+        <h1 class="text-xl font-semibold text-ink-gray-8">Work with certified Frappe Partners</h1>
+        <div class="mt-3 flex flex-wrap items-center gap-2">
+          <TextInput v-model="oldNameQuery" type="text" placeholder="Search by name" aria-label="Search partners by name" class="min-w-40 flex-1">
+            <template #prefix>
+              <span class="lucide-search size-4 text-ink-gray-5" aria-hidden="true" />
+            </template>
+          </TextInput>
+          <MultiSelect v-model="barCountries" :options="geoOptions" placeholder="Search countries" aria-label="Filter by country" class="w-40">
+            <template #summary>
+              <span class="text-ink-gray-8">{{ geoSummary ?? 'Any country' }}</span>
+            </template>
+            <template #item-suffix="{ item }">
+              <span class="tabular-nums text-ink-gray-5">{{ item.count }}</span>
+            </template>
+            <template #group-label="{ group }">
+              <span class="min-w-0 flex-1 truncate">{{ group.group }}</span>
+              <span class="tabular-nums">{{ groupTotal(group) }}</span>
+            </template>
+            <template #footer />
+          </MultiSelect>
+          <MultiSelect v-model="barSegments" :options="segmentOptions" placeholder="Search industries" aria-label="Filter by industry" class="w-40">
+            <template #summary>
+              <span class="text-ink-gray-8">{{ segmentSummary ?? 'Any industry' }}</span>
+            </template>
+            <template #item-suffix="{ item }">
+              <span class="tabular-nums text-ink-gray-5">{{ item.count }}</span>
+            </template>
+            <template #group-label="{ group }">
+              <span class="min-w-0 flex-1 truncate">{{ group.group }}</span>
+              <span class="tabular-nums">{{ store.industryCounts[group.key] ?? 0 }}</span>
+            </template>
+            <template #footer />
+          </MultiSelect>
+          <PartnerFilter :fields="FILTER_FIELDS" :values="filterValues" @set="setFilter" @clear="clearFilters" />
+        </div>
+        <p class="mt-6 text-p-base text-ink-gray-6">{{ results.length }} {{ results.length === 1 ? 'partner' : 'partners' }}</p>
+      </template>
+      <div v-else class="flex flex-col" :class="hasAccount ? 'gap-3' : 'gap-4'">
         <h1 v-if="hasAccount" class="text-xl font-semibold text-ink-gray-8">Work with certified Frappe Partners</h1>
         <div v-else class="flex min-w-0 shrink-0 items-center gap-2">
-          <h1 v-if="isResults" class="truncate text-2xl font-semibold text-ink-gray-9">Certified partners</h1>
-          <h2 v-else class="text-lg font-semibold text-ink-gray-9">All partners</h2>
+          <h1 v-if="isResults" class="truncate text-2xl font-semibold text-ink-gray-8">Certified partners</h1>
+          <h2 v-else class="text-lg font-semibold text-ink-gray-8">All partners</h2>
           <Badge :label="results.length" />
         </div>
 
@@ -519,7 +666,7 @@ const feedbackToast = () =>
         <Button v-if="lineAction" variant="ghost" :label="lineAction.label" @click="lineAction.run" />
       </div>
 
-      <PartnerList v-if="results.length" :class="isLanding || hasAccount ? 'mt-2' : 'mt-4'">
+      <PartnerList v-if="results.length" :class="showHero || hasAccount || oldPage ? 'mt-2' : 'mt-4'">
         <PartnerRow v-for="p in results" :key="p.id" :partner="p" :city-only="isResults && applied.countries.length === 1" />
       </PartnerList>
 
@@ -541,7 +688,7 @@ const feedbackToast = () =>
              longer answers the filters. 36px above it plus the last row's own
              padding is about 64px of air, matching the 64px below. -->
         <hr v-if="results.length" class="mb-16 border-outline-gray-2" />
-        <h2 class="text-lg font-semibold text-ink-gray-9">{{ moreTitle }}</h2>
+        <h2 class="text-lg font-semibold text-ink-gray-8">{{ moreTitle }}</h2>
         <PartnerList class="mt-2">
           <PartnerRow v-for="p in more" :key="p.id" :partner="p" />
         </PartnerList>
