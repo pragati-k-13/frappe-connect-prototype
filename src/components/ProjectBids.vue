@@ -69,9 +69,9 @@ const asList = computed(() => ['row', 'box'].includes(store.quoteLayout))
 const boxed = computed(() => store.quoteLayout === 'box')
 const LIST_COLUMNS = {
   base: ['2.5rem', 'minmax(0,1fr)'],
-  // The partner column stops at 16rem, so the quote sits near the name and
+  // The partner column stops at 18rem, so the quote sits near the name and
   // the free space goes before the actions.
-  sm: ['2.5rem', 'minmax(8rem,16rem)', '9rem', 'minmax(10rem,1fr)'],
+  sm: ['2.5rem', 'minmax(8rem,18rem)', '9rem', 'minmax(10rem,1fr)'],
 }
 const wrapIs = computed(() => (asList.value ? List : 'div'))
 const wrap = computed(() =>
